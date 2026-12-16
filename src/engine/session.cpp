@@ -143,7 +143,10 @@ Session::PrefillOutcome Session::prepare_and_prefill(const Prompt& prompt, Cance
                 drafter_->adopt_checkpoint(parked_meta->entry.drafter_context, runtime_.stream());
             if (rt_ok && dr_ok) {
                 runtime_.restore_device_checkpoint();
-                if (drafter_ != nullptr) drafter_->restore_checkpoint(runtime_.stream());
+                if (drafter_ != nullptr) {
+                    drafter_->restore_checkpoint(runtime_.stream());
+                    drafter_->note_history(parked_meta->entry.tokens);
+                }
                 checkpoint_ids_ = parked_meta->entry.tokens;
                 tokens_in_state_ = checkpoint_ids_;
                 has_checkpoint_ = true;

@@ -1390,6 +1390,12 @@ class SuffixDrafter final : public Drafter {
         return true;
     }
 
+    void note_history(std::span<const int32_t> tokens) override {
+        suffix_.reset();
+        suffix_.append(0, tokens);
+        suffix_.save_checkpoint();
+    }
+
   private:
     Proposal make_proposal(int host_count) const noexcept {
         const auto* base = static_cast<const int32_t*>(buf_dev_.data());

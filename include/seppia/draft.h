@@ -110,6 +110,7 @@ class Drafter {
                                int /*max_width*/) noexcept {}
     virtual void set_suffix_hint(int /*match_len*/,
                                  std::span<const int32_t> /*tokens*/) noexcept {}
+    virtual void note_history(std::span<const int32_t> /*tokens*/) {}
     virtual bool supports_device_overlap() const noexcept { return false; }
     virtual const void* native_tree_proposal_dev() const noexcept { return nullptr; }
     virtual bool native_tree_enabled_at(int /*pos*/) const noexcept { return false; }

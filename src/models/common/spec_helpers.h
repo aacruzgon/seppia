@@ -472,6 +472,12 @@ class SuffixHybridMixin : public Base {
         inner_.note_prompt(tokens, taps_bf16_dev, start_token_pos, stream);
     }
 
+    void note_history(std::span<const int32_t> tokens) override {
+        suffix_.reset();
+        suffix_.append(0, tokens);
+        suffix_.save_checkpoint();
+    }
+
     void finish_round(std::span<const int32_t> accepted_tokens,
                       const int32_t* accepted_tokens_dev, const uint16_t* verified_taps_bf16_dev,
                       int first_accepted_pos, Stream stream) override {

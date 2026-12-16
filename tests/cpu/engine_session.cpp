@@ -160,6 +160,9 @@ class StubDrafter final : public draft::Drafter {
                       Stream) override {}
     void save_checkpoint(Stream) override { ++save_calls; }
     void restore_checkpoint(Stream) override { ++restore_calls; }
+    void note_history(std::span<const int32_t> tokens) override {
+        history.assign(tokens.begin(), tokens.end());
+    }
     std::vector<ConstDeviceSpan> checkpoint_read_spans() const override {
         return {ConstDeviceSpan{buf_.data(), 32u, 1, 32u}};
     }
@@ -175,6 +178,7 @@ class StubDrafter final : public draft::Drafter {
     int reset_calls = 0;
     int save_calls = 0;
     int restore_calls = 0;
+    std::vector<int32_t> history;
 
   private:
     std::vector<int32_t> ctx_;
@@ -325,6 +329,7 @@ void test_multi_agent_switch_parks_and_restores() {
     SEPPIA_TEST_EQ(oa2.reused_tokens, 32);
     SEPPIA_TEST_EQ(store.park_calls, 2);
     SEPPIA_TEST_EQ(store.restore_calls, 1);
+    SEPPIA_TEST_CHECK(dr.history == agent_a);
     SEPPIA_TEST_EQ(store.last_protected_id, uint64_t{1});
     SEPPIA_TEST_EQ(rt.prefill_spans.back().first, 32);
     SEPPIA_TEST_EQ(rt.prefill_spans.back().second, 2);
