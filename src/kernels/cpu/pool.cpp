@@ -65,7 +65,9 @@ Pool::Pool(PoolShape shape, std::vector<LayerExperts> layers, std::span<const in
     for (const LayerExperts& l : layers_) {
         SEPPIA_CHECK(l.w13 == nullptr || (supports(l.gate_up) && supports(l.down)),
                      "cpu::Pool: unsupported expert format");
-        SEPPIA_CHECK(l.down_layout == ExpertLayout::row_major &&
+        SEPPIA_CHECK((l.down_layout == ExpertLayout::row_major ||
+                      (supports_tiled(l.down) && supports_tiled_cols(shape_.inter) &&
+                       shape_.hidden % k_tile_rows == 0)) &&
                          (l.gate_up_layout == ExpertLayout::row_major ||
                           (supports_tiled(l.gate_up) && supports_tiled_cols(shape_.hidden) &&
                            shape_.inter % k_tile_rows == 0)),
@@ -292,13 +294,15 @@ void Pool::down(int tid, const Plan& plan) noexcept {
     const int blocks = inter / k_block_elems;
     const int tokens = plan.req->tokens;
     const LayerExperts& l = *plan.layer;
+    const bool tiled = l.down_layout == ExpertLayout::s8tc_16x256;
+    const int rows_per_unit = tiled ? k_tile_rows : 1;
     const std::size_t rb = row_bytes(l.down, inter);
-    const auto r1 = static_cast<int>(slice(static_cast<std::size_t>(hidden), tid + 1, threads()));
+    const std::size_t units = static_cast<std::size_t>(hidden / rows_per_unit);
+    const auto u1 = static_cast<int>(slice(units, tid + 1, threads()));
     const BlockQ8K* act[k_max_tokens];
-    float s[k_max_tokens];
-    for (int r = static_cast<int>(slice(static_cast<std::size_t>(hidden), tid, threads())); r < r1;
-         ++r) {
-        float acc[k_max_tokens]{};
+    float s[k_tile_rows * k_max_tokens];
+    for (int u = static_cast<int>(slice(units, tid, threads())); u < u1; ++u) {
+        float acc[k_tile_rows][k_max_tokens]{};
         for (int j = 0; j < plan.req->jobs; ++j) {
             const Job& job = plan.jobs[j];
             const int c = plan.count[j];
@@ -307,13 +311,23 @@ void Pool::down(int tid, const Plan& plan) noexcept {
                 act[k] = &hq_[unit * static_cast<std::size_t>(blocks)];
             }
             const std::byte* w = l.w2 + static_cast<std::size_t>(job.expert) * l.w2_stride_bytes +
-                                 static_cast<std::size_t>(r) * rb;
-            dot(l.down, w, inter, act, c, s);
-            for (int k = 0; k < c; ++k) acc[plan.token[j][k]] += job.weight[plan.token[j][k]] * s[k];
+                                 static_cast<std::size_t>(u) * static_cast<std::size_t>(rows_per_unit) * rb;
+            if (tiled) {
+                dot_tile(l.down, w, inter, act, c, s);
+            } else {
+                dot(l.down, w, inter, act, c, s);
+            }
+            for (int r = 0; r < rows_per_unit; ++r) {
+                for (int k = 0; k < c; ++k) {
+                    acc[r][plan.token[j][k]] += job.weight[plan.token[j][k]] * s[r * c + k];
+                }
+            }
         }
-        for (int t = 0; t < tokens; ++t) {
-            plan.out[static_cast<std::size_t>(t) * static_cast<std::size_t>(hidden) +
-                     static_cast<std::size_t>(r)] = acc[t];
+        for (int r = 0; r < rows_per_unit; ++r) {
+            const std::size_t row = static_cast<std::size_t>(u * rows_per_unit + r);
+            for (int t = 0; t < tokens; ++t) {
+                plan.out[static_cast<std::size_t>(t) * static_cast<std::size_t>(hidden) + row] = acc[r][t];
+            }
         }
     }
 }

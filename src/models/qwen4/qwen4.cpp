@@ -388,7 +388,10 @@ void vram_mark(std::string_view what) {
     if (!on) return;
     std::size_t free_bytes = 0;
     std::size_t total_bytes = 0;
-    if (cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) return;
+    if (cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) {
+        (void)cudaGetLastError();
+        return;
+    }
     const std::size_t used = total_bytes - free_bytes;
     char msg[192];
     std::snprintf(msg, sizeof(msg), "qwen4: vram %-28.*s used %8.1f MiB (%+8.1f)",
@@ -456,10 +459,12 @@ void Qwen4Runtime::init_cpu_experts() {
         const weights::Expert& ex = lw.moe.experts;
         const bool tiled_ok = ex.w13_layout == weights::ExpertLayout::row_major ||
                               kernels::cpu::supports_tiled(ex.w13_format);
+        const bool down_ok = ex.w2_layout == weights::ExpertLayout::row_major ||
+                             kernels::cpu::supports_tiled(ex.w2_format);
         const bool ok = t.is_backed() && t.plane_count == 2 &&
                         ex.gate_up == weights::GateUpLayout::split &&
                         kernels::cpu::supports(ex.w13_format) && kernels::cpu::supports(ex.w2_format) &&
-                        ex.w2_layout == weights::ExpertLayout::row_major && tiled_ok;
+                        down_ok && tiled_ok;
         const std::byte* w13 = ok ? host_of(t.planes[0].src) : nullptr;
         const std::byte* w2 = ok ? host_of(t.planes[1].src) : nullptr;
         if (w13 == nullptr || w2 == nullptr) {
@@ -1637,6 +1642,12 @@ int Qwen4Runtime::lend_target_slots() const {
 void Qwen4Runtime::borrow_physical() {
     cuda::sync_setup(stream_.get());
     weights_->unmap_planes(weights_->moe_cache_live_slots);
+    for (int target = lend_target_slots(); target < weights_->moe_cache_live_slots;
+         target = lend_target_slots()) {
+        weights_->resize_tables(target, stream_.get());
+        cuda::sync_setup(stream_.get());
+        weights_->unmap_planes(target);
+    }
     state_->prefill_scratch.heap.grow(state_->prefill_scratch.full_bytes);
     if (state_->expert_stream && !state_->expert_stream.mapped()) state_->expert_stream.map();
 }

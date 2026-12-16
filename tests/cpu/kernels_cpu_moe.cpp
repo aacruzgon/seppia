@@ -329,6 +329,10 @@ struct Model {
         iq4_tiled = l;
         iq4_tiled.w13 = planes.back()->ptr;
         iq4_tiled.gate_up_layout = ExpertLayout::s8tc_16x256;
+        planes.push_back(std::make_unique<AlignedBytes>(l.w2_stride_bytes * static_cast<std::size_t>(shape.experts)));
+        tile_rows<ExpertFormat::q4_k>(l.w2, planes.back()->ptr, shape.hidden * shape.experts, shape.inter);
+        iq4_tiled.w2 = planes.back()->ptr;
+        iq4_tiled.down_layout = ExpertLayout::s8tc_16x256;
     }
 
     kernels::cpu::LayerExperts tiled{};

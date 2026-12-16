@@ -2171,6 +2171,7 @@ model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& 
         return {model::GraphReplay::fallback, why};
     };
     if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+        (void)cudaGetLastError();
         return discard("split_capture_begin");
     }
     try {
@@ -2189,8 +2190,11 @@ model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& 
     if (head == nullptr || tail == nullptr) return discard("split_capture_empty");
     model::detail::GraphExecHandle head_exec;
     model::detail::GraphExecHandle tail_exec;
-    if (cudaGraphInstantiate(&head_exec.exec, head, 0) != cudaSuccess ||
-        cudaGraphInstantiate(&tail_exec.exec, tail, 0) != cudaSuccess) {
+    const cudaError_t head_err = cudaGraphInstantiate(&head_exec.exec, head, 0);
+    const cudaError_t tail_err =
+        head_err == cudaSuccess ? cudaGraphInstantiate(&tail_exec.exec, tail, 0) : head_err;
+    if (tail_err != cudaSuccess) {
+        (void)cudaGetLastError();
         return discard("split_instantiate");
     }
     (void)cudaGraphDestroy(head);
