@@ -1552,7 +1552,10 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
     nn::Tensor<__nv_bfloat16> up_act{};
     nn::Tensor<float> moe_acc{};
     const kernels::moe::cache::Table& cache = lw.moe.cache;
-    const bool cpu_moe = !is_prefill && state_->cpu_channel.active() && cache.active();
+    const bool main_layer = &lw >= weights_->layers.data() &&
+                            &lw < weights_->layers.data() + weights_->layers.size();
+    const bool cpu_moe = !is_prefill && main_layer && state_->cpu_channel.active() &&
+                         cache.active() && tokens <= kernels::moe::handoff::k_max_tokens;
     const bool fused_s8tc = !is_prefill && !cpu_moe &&
                             kernels::moe::supports_fused_s8tc_decode(lw.moe.experts, tokens, shape);
     nn::Tensor<float> gpu_wts{};
@@ -2350,6 +2353,7 @@ Qwen4Runtime::WidePassOut Qwen4Runtime::run_wide_layers(std::span<const int32_t>
                  "qwen4::run_wide_layers: invalid head_mode");
 
     ensure_kv_capacity(pos0 + n);
+    if (state_->cpu_pool) state_->cpu_pool->arm();
 
     const int hidden = model_.hidden;
     const int hc_count = model_.hc_count > 0 ? model_.hc_count : k_hc_count;

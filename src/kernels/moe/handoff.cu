@@ -10,6 +10,7 @@ namespace seppia::kernels::moe::handoff {
 namespace {
 
 namespace mb = seppia::kernels::cpu;
+static_assert(k_max_tokens == mb::k_max_tokens);
 
 constexpr int k_threads = 256;
 constexpr int k_max_experts = 256;

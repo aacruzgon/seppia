@@ -133,6 +133,7 @@ void Pool::run(int tid, int cpu) noexcept {
 bool Pool::wait_request(uint32_t& seen) noexcept {
     constexpr uint64_t k_idle_park_ns = 50'000'000;
     constexpr uint32_t k_clock_every = 1024;
+    constexpr auto k_doze = std::chrono::microseconds(500);
     const auto seq = std::atomic_ref(at<Request>(mailbox_, layout_.request)->seq);
     uint32_t gen = wake_gen_.load(std::memory_order_acquire);
     uint64_t idle_since = now_ns();
@@ -153,7 +154,10 @@ bool Pool::wait_request(uint32_t& seen) noexcept {
         }
         if (spin % k_clock_every == 0 && now_ns() - idle_since > k_idle_park_ns) {
             parked_.fetch_add(1, std::memory_order_acq_rel);
-            wake_gen_.wait(gen, std::memory_order_acquire);
+            while (wake_gen_.load(std::memory_order_acquire) == gen &&
+                   seq.load(std::memory_order_acquire) == seen && !stop_.load(std::memory_order_acquire)) {
+                std::this_thread::sleep_for(k_doze);
+            }
             parked_.fetch_sub(1, std::memory_order_acq_rel);
             gen = wake_gen_.load(std::memory_order_acquire);
             idle_since = now_ns();

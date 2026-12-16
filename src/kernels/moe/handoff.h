@@ -10,6 +10,7 @@
 namespace seppia::kernels::moe::handoff {
 
 inline constexpr int k_ctl_words = 4;
+inline constexpr int k_max_tokens = 8;
 inline constexpr uint32_t k_error_timeout = 1u;
 inline constexpr uint32_t k_error_status = 2u;
 
