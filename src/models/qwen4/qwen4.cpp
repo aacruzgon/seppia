@@ -498,7 +498,7 @@ void Qwen4Runtime::init_cpu_experts() {
     ch.prefetch = cfg_.cpu_expert_prefetch;
     ch.promote = ch.gpu_fills == 0 && ch.prefetch == 0;
     state_->cpu_channel = ch;
-    const float lfu_decay = env::floating_or("SEPPIA_MOE_LFU_DECAY", 0.0f);
+    const float lfu_decay = cfg_.moe_cache_lfu_decay;
     const float lfu_lambda =
         (lfu_decay > 0.0f && lfu_decay < 1.0f) ? -std::log(lfu_decay) : 0.0f;
     for (LayerWeights& lw : weights_->layers) {

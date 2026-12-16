@@ -337,6 +337,13 @@ Options options_from_env(Options base) {
     if (const std::string v = env::str("SEPPIA_CPU_EXPERT_PREFETCH"); !v.empty()) {
         base.cpu_expert_prefetch = parse_expert_fills("SEPPIA_CPU_EXPERT_PREFETCH", v);
     }
+    if (const std::string v = env::str("SEPPIA_MOE_LFU_DECAY"); !v.empty()) {
+        const float d = env::floating_or("SEPPIA_MOE_LFU_DECAY", 0.0f);
+        if (!(d >= 0.0f && d < 1.0f)) {
+            throw std::invalid_argument("SEPPIA_MOE_LFU_DECAY must be in [0, 1) (0 = LRU victims)");
+        }
+        base.moe_cache_lfu_decay = d;
+    }
     if (!env::str("SEPPIA_CPU_EXPERT_FILL_OVERLAP").empty()) {
         base.cpu_expert_fill_overlap = parse_env_bool("SEPPIA_CPU_EXPERT_FILL_OVERLAP");
     }

@@ -214,6 +214,7 @@ struct Options {
     int cpu_expert_gpu_fills = 2;
     bool cpu_expert_fill_overlap = true;
     int cpu_expert_prefetch = 1;
+    float moe_cache_lfu_decay = 0.0f;
     std::optional<std::size_t> prefill_ring_bytes;
     int prefill_ring_groups = 0;
     bool prefill_fused_combine = false;

@@ -346,6 +346,7 @@ All CLI flags take precedence over environment variables. Engine environment var
 | `SEPPIA_CPU_EXPERTS` | `--cpu-experts` | `off` | CPU cores for MoE experts that miss VRAM |
 | `SEPPIA_CPU_EXPERT_FILLS` | `--cpu-expert-fills` | `2` | Missed experts per layer copied over PCIe beside the CPU path |
 | `SEPPIA_CPU_EXPERT_FILL_OVERLAP` | — | `1` | Copy those experts on a side stream while the GPU runs the resident experts (`0` copies on the main stream first) |
+| `SEPPIA_MOE_LFU_DECAY` | — | `0` | CPU-path expert cache: evict the resident expert with the lowest decayed use count (count × decay per layer step, +1 per use); `0` = least recently used; `0.98` measured best |
 | `SEPPIA_CPU_EXPERT_PREFETCH` | — | `1` | Experts per layer copied ahead for the next layer, predicted with its router while the host is idle during attention (0-4; 0 = off) |
 | `SEPPIA_LAYER_POLICY` | `--layer-policy` | — | Per-layer dense weight policy override (`target:format[,...]`) |
 | `SEPPIA_QUANT_OVERRIDE_DIR` | `--quant-override-dir` | — | Directory containing GPTQ INT4 Safetensors overrides |

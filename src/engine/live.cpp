@@ -81,6 +81,7 @@ models::RuntimeConfig make_runtime_config(const ResolvedOptions& resolved, const
     cfg.cpu_expert_gpu_fills = resolved.options.cpu_expert_gpu_fills;
     cfg.cpu_expert_fill_overlap = resolved.options.cpu_expert_fill_overlap;
     cfg.cpu_expert_prefetch = resolved.options.cpu_expert_prefetch;
+    cfg.moe_cache_lfu_decay = resolved.options.moe_cache_lfu_decay;
     cfg.prefill_ring_bytes = resolved.options.prefill_ring_bytes;
     cfg.prefill_ring_groups = resolved.options.prefill_ring_groups;
     cfg.prefill_fused_combine = resolved.options.prefill_fused_combine;
