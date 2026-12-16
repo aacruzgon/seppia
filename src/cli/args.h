@@ -209,6 +209,7 @@ struct ValidateFlags {
     std::string record_logits_path;
     std::string compare_logits_path;
     std::string verify_path_file;
+    std::string verify_reference;
     std::string json_out;
     std::string effort;
     int decode_steps = 8;
@@ -216,6 +217,8 @@ struct ValidateFlags {
     double temperature = 0.0;
     bool generate_mode = false;
     int path_tokens = 0;
+    int verify_width = 0;
+    int verify_prefill_every = 0;
     double tie_margin = 0.5;
     double max_gap_rate = -1.0;
     double max_kl = 0.25;

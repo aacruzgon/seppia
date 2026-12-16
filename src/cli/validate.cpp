@@ -491,6 +491,183 @@ int run_compare_logits(const Options& opt, const std::filesystem::path& ref_path
     return ok ? 0 : 1;
 }
 
+struct RowDiff {
+    double kl = 0.0;
+    double max_diff = 0.0;
+    bool top1 = false;
+    double ref_gap = 0.0;
+};
+
+RowDiff diff_rows(std::span<const float> ref, std::span<const float> got) {
+    auto lse = [](std::span<const float> v) {
+        const double mx = static_cast<double>(*std::max_element(v.begin(), v.end()));
+        double s = 0.0;
+        for (float x : v) s += std::exp(static_cast<double>(x) - mx);
+        return mx + std::log(s);
+    };
+    const double lp = lse(ref);
+    const double lq = lse(got);
+    RowDiff d;
+    std::size_t a = 0;
+    std::size_t b = 0;
+    std::size_t second = ref.size() > 1 ? 1 : 0;
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        const double p = static_cast<double>(ref[i]) - lp;
+        d.kl += std::exp(p) * (p - (static_cast<double>(got[i]) - lq));
+        d.max_diff = std::max(d.max_diff, std::fabs(static_cast<double>(ref[i]) - static_cast<double>(got[i])));
+        if (ref[i] > ref[a]) a = i;
+        if (got[i] > got[b]) b = i;
+    }
+    for (std::size_t i = 0; i < ref.size(); ++i) {
+        if (i != a && (second == a || ref[i] > ref[second])) second = i;
+    }
+    d.top1 = a == b;
+    d.ref_gap = static_cast<double>(ref[a]) - static_cast<double>(ref[second]);
+    return d;
+}
+
+struct RefAcc {
+    double kl = 0.0;
+    std::size_t top1 = 0;
+    std::size_t rows = 0;
+    void add(const StageMetrics& m) {
+        kl += m.kl;
+        top1 += m.top1 ? 1 : 0;
+        ++rows;
+    }
+    void print(const char* what) const {
+        if (rows == 0) return;
+        std::printf("REF %-10s (%zu rows): KL mean %.3e  top1 %zu/%zu\n", what, rows, kl / static_cast<double>(rows), top1,
+                    rows);
+    }
+};
+
+int run_verify_width(const Options& opt, const std::filesystem::path& prompts_path,
+                     const std::filesystem::path& reference_path, int width, int steps, int prefill_every,
+                     const std::string& effort) {
+    struct Case {
+        std::string name;
+        std::vector<int32_t> ids;
+        std::vector<int32_t> toks;
+        nlohmann::json ref_rows;
+    };
+    std::vector<Case> cases;
+    validate::LogitsSession session(opt);
+    const std::size_t vocab = static_cast<std::size_t>(session.vocab_size());
+    if (!reference_path.empty()) {
+        const nlohmann::json ref = load_json(reference_path);
+        for (const auto& c : ref.at("cases")) {
+            Case k{c.at("name").get<std::string>(), c.at("prompt_ids").get<std::vector<int32_t>>(),
+                   c.at("tokens").get<std::vector<int32_t>>(), c.at("rows")};
+            if (static_cast<int>(k.toks.size()) > steps) k.toks.resize(static_cast<std::size_t>(steps));
+            cases.push_back(std::move(k));
+        }
+    } else {
+        const nlohmann::json prompts = load_json(prompts_path);
+        const text::ChatFormat fmt = models::load_chat_format(opt.model_path);
+        for (const auto& item : prompts) {
+            Case k{item.at("name").get<std::string>(), render_prompt_item(fmt, item, effort).ids, {}, nullptr};
+            std::vector<float> logits = session.prefill_logits(k.ids);
+            for (int s = 0; s < steps; ++s) {
+                k.toks.push_back(argmax_token(logits));
+                logits = session.decode_logits(k.toks.back(), static_cast<int>(k.ids.size()) + s);
+            }
+            cases.push_back(std::move(k));
+        }
+    }
+    double sum_kl = 0.0;
+    double max_kl = 0.0;
+    double max_diff = 0.0;
+    std::size_t rows = 0;
+    std::size_t agree = 0;
+    struct {
+        double kl1 = 0.0;
+        double klw = 0.0;
+        std::size_t top1_1 = 0;
+        std::size_t top1_w = 0;
+        std::size_t rows = 0;
+    } pf;
+    RefAcc ref_w1;
+    RefAcc ref_wm;
+    RefAcc ref_pf;
+    for (const Case& k : cases) {
+        const int base = static_cast<int>(k.ids.size());
+        const int n = static_cast<int>(k.toks.size());
+        const bool has_ref = !k.ref_rows.is_null();
+        std::vector<std::vector<float>> one;
+        (void)session.prefill_logits(k.ids);
+        for (int s = 0; s < n; ++s) one.push_back(session.decode_logits(k.toks[static_cast<std::size_t>(s)], base + s));
+        (void)session.prefill_logits(k.ids);
+        double p_sum = 0.0;
+        double p_max = 0.0;
+        std::size_t p_agree = 0;
+        std::size_t p_rows = 0;
+        std::string misses;
+        std::vector<std::vector<float>> wide;
+        for (int s = 0; s + width <= n; s += width) {
+            const std::vector<float> got = session.step_logits(
+                std::span<const int32_t>(k.toks).subspan(static_cast<std::size_t>(s), static_cast<std::size_t>(width)),
+                base + s);
+            for (int j = 0; j < width; ++j) {
+                const std::size_t r = static_cast<std::size_t>(s + j);
+                const std::span<const float> row = std::span<const float>(got).subspan(static_cast<std::size_t>(j) * vocab, vocab);
+                wide.emplace_back(row.begin(), row.end());
+                const RowDiff d = diff_rows(one[r], row);
+                p_sum += d.kl;
+                p_max = std::max(p_max, d.kl);
+                max_diff = std::max(max_diff, d.max_diff);
+                p_agree += d.top1 ? 1 : 0;
+                ++p_rows;
+                if (!d.top1) {
+                    char buf[48];
+                    std::snprintf(buf, sizeof(buf), " %zu(gap %.2f)", r, d.ref_gap);
+                    misses += buf;
+                }
+            }
+        }
+        sum_kl += p_sum;
+        max_kl = std::max(max_kl, p_max);
+        agree += p_agree;
+        rows += p_rows;
+        if (has_ref) {
+            for (std::size_t r = 0; r < wide.size(); ++r) {
+                ref_w1.add(compare_logits(k.ref_rows.at(r), one[r]));
+                ref_wm.add(compare_logits(k.ref_rows.at(r), wide[r]));
+            }
+        }
+        if (prefill_every > 0) {
+            for (std::size_t r = static_cast<std::size_t>(prefill_every) - 1; r < wide.size();
+                 r += static_cast<std::size_t>(prefill_every)) {
+                std::vector<int32_t> ids = k.ids;
+                ids.insert(ids.end(), k.toks.begin(), k.toks.begin() + static_cast<std::ptrdiff_t>(r) + 1);
+                const std::vector<float> pre = session.prefill_logits(ids);
+                const RowDiff d1 = diff_rows(pre, one[r]);
+                const RowDiff dw = diff_rows(pre, wide[r]);
+                pf.kl1 += d1.kl;
+                pf.klw += dw.kl;
+                pf.top1_1 += d1.top1 ? 1 : 0;
+                pf.top1_w += dw.top1 ? 1 : 0;
+                ++pf.rows;
+                if (has_ref) ref_pf.add(compare_logits(k.ref_rows.at(r), pre));
+            }
+        }
+        std::printf("%-22s width %d: %zu rows  KL mean %.3e max %.3e  top1 %zu/%zu%s%s\n", k.name.c_str(), width,
+                    p_rows, p_rows ? p_sum / static_cast<double>(p_rows) : 0.0, p_max, p_agree, p_rows,
+                    misses.empty() ? "" : "  misses:", misses.c_str());
+    }
+    std::printf("TOTAL width %d: %zu rows  KL mean %.3e max %.3e  top1 %zu/%zu  max|dlogit| %.4f\n", width, rows,
+                rows ? sum_kl / static_cast<double>(rows) : 0.0, max_kl, agree, rows, max_diff);
+    if (pf.rows > 0) {
+        std::printf("PREFILL reference (%zu rows): width 1 KL mean %.3e top1 %zu/%zu | width %d KL mean %.3e top1 %zu/%zu\n",
+                    pf.rows, pf.kl1 / static_cast<double>(pf.rows), pf.top1_1, pf.rows, width,
+                    pf.klw / static_cast<double>(pf.rows), pf.top1_w, pf.rows);
+    }
+    ref_w1.print("width 1");
+    ref_wm.print(width == 8 ? "width 8" : "width M");
+    ref_pf.print("prefill");
+    return 0;
+}
+
 int run_gen_prompts(const Options& opt, const std::filesystem::path& prompts_path, int gen_tokens,
                     const std::string& effort, double temperature,
                     const std::filesystem::path& json_out) {
@@ -630,6 +807,14 @@ int validate(int argc, char** argv) {
         }
         if (!f.verify_path_file.empty()) {
             return run_verify_path(base, f.verify_path_file, f.tie_margin, f.json_out);
+        }
+        if (f.verify_width > 0) {
+            if (f.prompts_path.empty() && f.verify_reference.empty()) {
+                std::cerr << "seppia validate: --verify-width requires --prompts FILE or --reference FILE\n";
+                return 2;
+            }
+            return run_verify_width(base, f.prompts_path, f.verify_reference, f.verify_width, f.decode_steps,
+                                    f.verify_prefill_every, f.effort);
         }
         if (f.gen_tokens > 0) {
             if (f.prompts_path.empty()) {

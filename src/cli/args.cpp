@@ -890,19 +890,30 @@ void add_flags(ArgParser& ap, ValidateFlags& f) {
     ap.option("--json", "PATH", "write JSON report to PATH", &f.json_out);
     ap.flag("--generate", "compare full Engine::generate() greedy tokens", &f.generate_mode);
     ap.option("--path", "N", "validate N-token greedy path against width-1 logits", &f.path_tokens);
+    ap.option("--verify-width", "M",
+              "compare width-M step logits with width-1 logits on the --prompts greedy path (--decode-steps tokens)",
+              &f.verify_width);
+    ap.option("--reference", "FILE",
+              "with --verify-width: JSON cases {prompt_ids, tokens, rows[{top_ids, top_logits, logsumexp}]} to score against",
+              &f.verify_reference);
+    ap.option("--verify-prefill-every", "K",
+              "with --verify-width: also compare every K-th row with a full prefill of the same prefix", &f.verify_prefill_every);
     ap.option("--tie-margin", "X", "allowed logit gap on --path / --verify-path (default: 0.5)", &f.tie_margin);
     ap.option("--max-gap-rate", "R", "allowed gaps per 10,000 tokens above --tie-margin", &f.max_gap_rate);
     ap.option("--max-kl", "X", "per-stage KL limit (default: 0.25)", &f.max_kl);
     ap.option("--max-mean-kl", "X", "mean KL limit (default: 0.01)", &f.max_mean_kl);
     ap.option("--min-top1", "F", "minimum top-1 agreement (default: 0.95)", &f.min_top1);
     ap.exclusive({"--record-logits", "--compare-logits", "--verify-path", "--gen-tokens", "--generate",
-                  "--path"});
+                  "--path", "--verify-width"});
 }
 
 void check_flags(const ArgParser& ap, const ValidateFlags& f) {
     if (f.decode_steps < 0) throw std::invalid_argument("--decode-steps must be >= 0");
     if (ap.given("--gen-tokens") && f.gen_tokens <= 0) throw std::invalid_argument("--gen-tokens must be > 0");
     if (ap.given("--path") && f.path_tokens <= 0) throw std::invalid_argument("--path must be > 0");
+    if (ap.given("--verify-width") && (f.verify_width < 2 || f.verify_width > 8)) {
+        throw std::invalid_argument("--verify-width must be in [2, 8]");
+    }
     check_range(f.temperature, 0.0, 2.0, "--temperature must be in [0, 2]");
     check_nonneg(f.tie_margin, "--tie-margin must be >= 0");
     if (ap.given("--max-gap-rate")) check_nonneg(f.max_gap_rate, "--max-gap-rate must be >= 0");

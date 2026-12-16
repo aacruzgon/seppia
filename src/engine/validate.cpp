@@ -79,4 +79,18 @@ std::vector<float> LogitsSession::decode_logits(int32_t token, int pos) {
     return out;
 }
 
+std::vector<float> LogitsSession::step_logits(std::span<const int32_t> tokens, int pos) {
+    const int m = static_cast<int>(tokens.size());
+    if (m < 1 || pos < 0 || pos + m > runtime_->max_ctx_tokens()) {
+        throw std::invalid_argument("validate::LogitsSession::step_logits: bad width or position");
+    }
+    const float* logits_dev = runtime_->step_logits(tokens, pos);
+    const std::size_t vocab = static_cast<std::size_t>(runtime_->vocab_size());
+    std::vector<float> out(vocab * static_cast<std::size_t>(m));
+    for (std::size_t i = 0; i < static_cast<std::size_t>(m); ++i) {
+        runtime_->copy_logits_to_host(logits_dev + i * vocab, std::span<float>(out).subspan(i * vocab, vocab));
+    }
+    return out;
+}
+
 }  // namespace seppia::validate

@@ -143,6 +143,10 @@ class ModelRuntime {
     virtual const float* run_step_eager(int m) = 0;
     virtual void run_greedy_step1() = 0;
     virtual const float* decode_logits(int32_t token, int position) = 0;
+    virtual const float* step_logits(std::span<const int32_t> tokens, int position) {
+        set_inputs(tokens, position);
+        return run_step(static_cast<int>(tokens.size()));
+    }
 
     virtual PrefillResult prefill(const PrefillRequest& req, draft::Drafter* drafter = nullptr) = 0;
     virtual bool supports_logprobs() const noexcept { return false; }
