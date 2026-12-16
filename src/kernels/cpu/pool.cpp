@@ -79,6 +79,7 @@ Pool::Pool(PoolShape shape, std::vector<LayerExperts> layers, std::span<const in
     for (std::size_t i = 0; i < cpus.size(); ++i) {
         workers_.emplace_back([this, i, cpu = cpus[i]] { run(static_cast<int>(i), cpu); });
     }
+    while (started_.load(std::memory_order_acquire) < threads()) std::this_thread::yield();
 }
 
 Pool::~Pool() noexcept {
@@ -120,6 +121,7 @@ PoolStats Pool::stats() const noexcept {
 
 void Pool::run(int tid, int cpu) noexcept {
     if (os::pin_thread(cpu)) pinned_.fetch_add(1, std::memory_order_relaxed);
+    started_.fetch_add(1, std::memory_order_release);
     uint32_t seen = served_.load(std::memory_order_acquire);
     uint64_t gen = 0;
     while (wait_request(seen)) {

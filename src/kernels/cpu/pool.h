@@ -86,6 +86,7 @@ class Pool {
     std::atomic<int> parked_{0};
     std::atomic<bool> stop_{false};
     std::atomic<int> pinned_{0};
+    std::atomic<int> started_{0};
     std::atomic<uint64_t> stat_requests_{0};
     std::atomic<uint64_t> stat_jobs_{0};
     std::atomic<uint64_t> stat_busy_ns_{0};

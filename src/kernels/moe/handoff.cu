@@ -68,7 +68,9 @@ __device__ void quantize_block(const uint16_t* __restrict__ x, mb::BlockQ8K* __r
         packed[i >> 2] |= (static_cast<uint32_t>(q) & 0xffu) << (8 * (i & 3));
     }
     sum += __shfl_xor_sync(0xffffffffu, sum, 1);
-    *reinterpret_cast<uint2*>(y->qs + 8 * lane) = make_uint2(packed[0], packed[1]);
+    auto* qs = reinterpret_cast<uint32_t*>(y->qs + 8 * lane);
+    qs[0] = packed[0];
+    qs[1] = packed[1];
     if ((lane & 1) == 0) y->bsums[lane >> 1] = static_cast<int16_t>(sum);
     if (lane == 0) y->d = amax / 127.0f;
 }
