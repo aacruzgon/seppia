@@ -41,7 +41,7 @@ std::size_t miss_stamp_bytes(int layers, int experts) noexcept;
 
 void publish(const cache::Table& t, int layer, const int32_t* top_idx, const float* top_wts,
              const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
-             int32_t* split_idx, bool split_skip_cpu, const Channel& ch, cudaStream_t stream);
+             int32_t* split_idx, const Channel& ch, cudaStream_t stream);
 
 void prefetch(const cache::Table& t, const int32_t* pred_idx, const float* pred_wts, int tokens,
               int top_k, int max_fills, cudaStream_t stream);

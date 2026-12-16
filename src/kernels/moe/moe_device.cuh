@@ -4523,8 +4523,7 @@ __global__ void __launch_bounds__(64 * kWarpsPerRow,
 moe_down_kquant_m1_direct_kernel(const uint16_t* __restrict__ act, const int32_t* __restrict__ idx,
                                  const float* __restrict__ wts, const uint8_t* __restrict__ w,
                                  const float* __restrict__ conv_w, float* __restrict__ conv_state,
-                                 float* __restrict__ out, float* __restrict__ conv_hist,
-                                 bool accumulate) {
+                                 float* __restrict__ out, float* __restrict__ conv_hist) {
     static_assert(kI == 512);
     static_assert(k_topk == 8);
     static_assert(kWarpsPerRow == 1 || kWarpsPerRow == 2);
@@ -4548,12 +4547,8 @@ moe_down_kquant_m1_direct_kernel(const uint16_t* __restrict__ act, const int32_t
 
     auto load_slot = [&](int slot) {
         const int e = load_ro_i32(idx + slot);
-        Sb256Raw8L<k_fmt> raw{};
-        if (e >= 0) {
-            const std::size_t row = static_cast<std::size_t>(e) * kH + row_off;
-            raw = load_sb256_raw_8l<k_fmt, E>(w + row * k_rb, sb, l8, pol);
-        }
-        return raw;
+        const std::size_t row = static_cast<std::size_t>(e) * kH + row_off;
+        return load_sb256_raw_8l<k_fmt, E>(w + row * k_rb, sb, l8, pol);
     };
 
     Sb256Raw8L<k_fmt> nxt = load_slot(slot_grp * (2 * k_steps) + hw);
@@ -4571,18 +4566,12 @@ moe_down_kquant_m1_direct_kernel(const uint16_t* __restrict__ act, const int32_t
         dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 4);
         dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 2);
         dot += __shfl_xor_sync(0xFFFFFFFFu, dot, 1);
-        if (l16 == 0 && load_ro_i32(idx + slot) >= 0) {
-            acc = __fadd_rn(acc, __fmul_rn(load_ro_f32(wts + slot), round_bf16(dot)));
-        }
+        if (l16 == 0) acc = __fadd_rn(acc, __fmul_rn(load_ro_f32(wts + slot), round_bf16(dot)));
     }
     acc = __fadd_rn(acc, __shfl_xor_sync(0xFFFFFFFFu, acc, 16));
     if constexpr (kWarpsPerRow == 1) {
         if (lane == 0) {
-            if (accumulate) {
-                out[row_i] += round_bf16(acc);
-            } else {
-                apply_down_epilogue_m1<kH>(row_i, round_bf16(acc), conv_w, conv_state, out, conv_hist);
-            }
+            apply_down_epilogue_m1<kH>(row_i, round_bf16(acc), conv_w, conv_state, out, conv_hist);
         }
     } else {
         __shared__ float s_row[k_rows];
@@ -4590,12 +4579,7 @@ moe_down_kquant_m1_direct_kernel(const uint16_t* __restrict__ act, const int32_t
         __syncthreads();
         if (slot_grp == 0 && lane == 0) {
             acc = __fadd_rn(acc, s_row[row_local]);
-            if (accumulate) {
-                out[row_i] += round_bf16(acc);
-            } else {
-                apply_down_epilogue_m1<kH>(row_i, round_bf16(acc), conv_w, conv_state, out,
-                                           conv_hist);
-            }
+            apply_down_epilogue_m1<kH>(row_i, round_bf16(acc), conv_w, conv_state, out, conv_hist);
         }
     }
     pdl_trigger();
