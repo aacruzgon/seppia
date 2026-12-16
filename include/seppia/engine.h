@@ -215,6 +215,7 @@ struct Options {
     bool cpu_expert_fill_overlap = true;
     int cpu_expert_prefetch = 1;
     float moe_cache_lfu_decay = 0.0f;
+    bool prefill_slot_lending = true;
     std::optional<std::size_t> prefill_ring_bytes;
     int prefill_ring_groups = 0;
     bool prefill_fused_combine = false;

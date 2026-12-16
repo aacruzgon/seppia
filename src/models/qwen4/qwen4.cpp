@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -328,6 +329,20 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
     }
     cuda::drain_teardown(stream_.get());
     if (weights_ != nullptr) report_cache(*weights_, stream_.get());
+    if (state_ && state_->lend_count > 0) {
+        char msg[224];
+        const double n = static_cast<double>(state_->lend_count);
+        std::snprintf(msg, sizeof(msg),
+                      "qwen4: prefill slot lending: %llu prefills borrowed, %.2f ms borrow + %.2f ms "
+                      "return on average, decode cache %d slots per layer",
+                      static_cast<unsigned long long>(state_->lend_count),
+                      static_cast<double>(state_->lend_borrow_ns) / 1e6 / n,
+                      static_cast<double>(state_->lend_return_ns) / 1e6 / n, state_->lend_decode_slots);
+        try {
+            log::info(msg);
+        } catch (...) {
+        }
+    }
     if (state_ && state_->route_trace_cap > 0) dump_route_trace();
     if (state_ && state_->cpu_pool) report_cpu_experts();
 }
@@ -1294,6 +1309,16 @@ void Qwen4Runtime::allocate_scratch() {
         }
     }
     state_->prefill_scratch.resize(std::max(peak_prefill, std::size_t{4096}));
+    if (cfg_.prefill_slot_lending && weights_->moe_cache_cap_slots > weights_->moe_cache_max_slots) {
+        std::size_t resident = 4096;
+        for (int tail_m : {k_lend_min_tokens - 1, 63, 17, 16}) {
+            if (tail_m > 0 && tail_m < chunk_cap) resident = std::max(resident, measure_prefill(tail_m));
+        }
+        for (int wn : k_wide_buckets) {
+            if (wn <= wide_max) resident = std::max(resident, measure_wide(wn));
+        }
+        state_->prefill_scratch.resident_bytes = std::min(resident, state_->prefill_scratch.full_bytes);
+    }
     populate_wide_commit_descs();
 }
 
@@ -1528,6 +1553,20 @@ void Qwen4Runtime::shrink_kv_mapped(int target_tokens) {
     }
     state_->mapped_ctx = target_tokens;
 
+    const int prev_slots = weights_->moe_cache_live_slots;
+    if (state_->lent) return;
+    regrow_moe_cache();
+    if (weights_->moe_cache_live_slots > prev_slots) {
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "qwen4: kv-shrink %d -> %d tokens, moe-cache %d -> %d/%d slots",
+                      prev_ctx, state_->mapped_ctx, prev_slots, weights_->moe_cache_live_slots,
+                      model_.experts);
+        log::info(msg);
+    }
+}
+
+void Qwen4Runtime::regrow_moe_cache() {
     if (weights_->moe_cache_slot_bytes == 0 ||
         weights_->moe_cache_live_slots >= weights_->moe_cache_max_slots) {
         return;
@@ -1547,16 +1586,64 @@ void Qwen4Runtime::shrink_kv_mapped(int target_tokens) {
         if (regrow_bytes <= avail) break;
         --next_slots;
     }
-    if (next_slots > weights_->moe_cache_live_slots) {
-        const int prev_slots = weights_->moe_cache_live_slots;
-        if (weights_->set_moe_cache_slots(next_slots, stream_.get())) clear_all_graphs();
-        char msg[160];
-        std::snprintf(msg, sizeof(msg),
-                      "qwen4: kv-shrink %d -> %d tokens, moe-cache %d -> %d/%d slots",
-                      prev_ctx, state_->mapped_ctx, prev_slots, weights_->moe_cache_live_slots,
-                      model_.experts);
-        log::info(msg);
+    if (next_slots > weights_->moe_cache_live_slots &&
+        weights_->set_moe_cache_slots(next_slots, stream_.get())) {
+        clear_all_graphs();
     }
+}
+
+bool Qwen4Runtime::borrow_prefill_vram() {
+    if (state_->lent) return true;
+    const auto t0 = std::chrono::steady_clock::now();
+    LendScratch& sc = state_->prefill_scratch;
+    const bool ring = static_cast<bool>(state_->expert_stream) && !state_->expert_stream.mapped();
+    const std::size_t need =
+        heap_grow_delta(sc.heap, sc.full_bytes) + (ring ? state_->expert_stream.ring_bytes() : 0);
+    std::size_t free_bytes = 0;
+    std::size_t total_bytes = 0;
+    CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+    while (free_bytes < need + k_kv_grow_headroom_bytes &&
+           weights_->moe_cache_live_slots > weights_->moe_cache_floor_slots) {
+        const std::size_t deficit = need + k_kv_grow_headroom_bytes - free_bytes;
+        const int drop = std::max(
+            1, static_cast<int>(math::ceil_div(deficit, weights_->moe_cache_slot_bytes)));
+        const int next = std::max(weights_->moe_cache_floor_slots,
+                                  weights_->moe_cache_live_slots - drop);
+        if (weights_->set_moe_cache_slots(next, stream_.get())) clear_all_graphs();
+        CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+    }
+    try {
+        sc.heap.grow(sc.full_bytes);
+        if (ring) state_->expert_stream.map();
+    } catch (const std::exception&) {
+        sc.heap.shrink(sc.resident_bytes);
+        if (state_->expert_stream) state_->expert_stream.unmap();
+        regrow_moe_cache();
+        perf::state().note("prefill_lend",
+                           "prefill could not borrow VRAM back from the expert cache: short chunks, "
+                           "no expert ring");
+        return false;
+    }
+    state_->lent = true;
+    ++state_->lend_count;
+    state_->lend_borrow_ns += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0)
+            .count());
+    return true;
+}
+
+void Qwen4Runtime::return_prefill_vram() {
+    if (!state_->lend_on || !state_->lent) return;
+    const auto t0 = std::chrono::steady_clock::now();
+    cuda::sync_setup(stream_.get());
+    state_->prefill_scratch.heap.shrink(state_->prefill_scratch.resident_bytes);
+    if (state_->expert_stream) state_->expert_stream.unmap();
+    weights_->moe_cache_max_slots = weights_->moe_cache_cap_slots;
+    regrow_moe_cache();
+    state_->lent = false;
+    state_->lend_return_ns += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0)
+            .count());
 }
 
 bool Qwen4Runtime::can_use_pruned_unembed() const noexcept {
@@ -1579,6 +1666,11 @@ void Qwen4Runtime::init_pruned_unembed() {
 
 void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
     clear_all_graphs();
+    if (state_->lend_on) {
+        (void)borrow_prefill_vram();
+        state_->lend_on = false;
+        weights_->moe_cache_max_slots = weights_->moe_cache_live_slots;
+    }
     state_->pruned_unembed.reset();
     vram_mark("finalize start");
     allocate_state(fitted_ctx_tokens);
@@ -1589,6 +1681,26 @@ void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
     vram_mark("pruned unembed index");
     init_expert_stream();
     vram_mark("prefill expert ring");
+    if (state_->prefill_scratch.resident_bytes < state_->prefill_scratch.full_bytes) {
+        const int prefill_slots = weights_->moe_cache_live_slots;
+        state_->lend_on = true;
+        state_->lent = true;
+        return_prefill_vram();
+        state_->lend_return_ns = 0;
+        state_->lend_decode_slots = weights_->moe_cache_live_slots;
+        char msg[256];
+        std::snprintf(msg, sizeof(msg),
+                      "qwen4: prefill slot lending: decode %d slots per layer; prefills of %d+ tokens "
+                      "borrow %.0f MiB scratch + %.0f MiB ring (cache down to ~%d slots)",
+                      weights_->moe_cache_live_slots, k_lend_min_tokens,
+                      static_cast<double>(state_->prefill_scratch.full_bytes -
+                                          state_->prefill_scratch.resident_bytes) / k_mib_bytes,
+                      static_cast<double>(state_->expert_stream ? state_->expert_stream.ring_bytes() : 0) /
+                          k_mib_bytes,
+                      prefill_slots);
+        log::info(msg);
+        vram_mark("lending: decode layout");
+    }
     resize_mtp_drafter_ctx(drafter_, fitted_ctx_tokens);
     kernels::dense::q8_1_prewarm_scratch(stream_.get());
     cuda::sync_setup(stream_.get());

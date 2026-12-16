@@ -77,7 +77,9 @@ ExpertStream ExpertStream::create(std::size_t ring_bytes, int groups) {
         (ring_bytes / static_cast<std::size_t>(groups)) / k_ring_align_bytes * k_ring_align_bytes;
     SEPPIA_CHECK(group_bytes > 0, "ExpertStream: ring too small");
     ExpertStream out;
-    out.ring_ = cuda::DeviceBuffer(group_bytes * static_cast<std::size_t>(groups));
+    out.ring_bytes_ = group_bytes * static_cast<std::size_t>(groups);
+    out.ring_.reserve(out.ring_bytes_);
+    out.ring_.grow(out.ring_bytes_);
     out.copy_ = cuda::OwnedStream::create();
     out.ready_.reserve(static_cast<std::size_t>(groups));
     out.free_.reserve(static_cast<std::size_t>(groups));
@@ -88,6 +90,13 @@ ExpertStream ExpertStream::create(std::size_t ring_bytes, int groups) {
     out.group_bytes_ = group_bytes;
     out.groups_ = groups;
     return out;
+}
+
+void ExpertStream::map() { ring_.grow(ring_bytes_); }
+
+void ExpertStream::unmap() {
+    cuda::drain_teardown(copy_.get());
+    ring_.shrink(0);
 }
 
 int ExpertStream::capacity(const ExpertSource& src, const weights::Expert& ex,
@@ -116,7 +125,8 @@ ExpertStreamBatch ExpertStream::begin(const ExpertSource& src, const weights::Ex
     free_[gi].wait(copy);
 
     ExpertStreamBatch out{g, static_cast<int>(experts.size()), ex};
-    auto* base = static_cast<std::byte*>(ring_.data()) + gi * group_bytes_;
+    SEPPIA_CHECK(mapped(), "ExpertStream::begin: ring is lent to the expert cache");
+    auto* base = static_cast<std::byte*>(ring_.base()) + gi * group_bytes_;
     std::size_t off = 0;
     for (int pi = 0; pi < k_stage_planes; ++pi) {
         const ExpertSource::Plane* pl = find_plane(src, stage_field(ex, is_gate_up, pi));

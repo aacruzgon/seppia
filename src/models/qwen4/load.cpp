@@ -2608,8 +2608,8 @@ void repack_moe_s8tc_weights(Weights& w, int experts, int inter, int hidden, Str
 
 constexpr std::size_t k_vmm_plane_min_bytes = std::size_t{2} << 20;
 
-std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, int floor_slots,
-                        Stream stream) {
+std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, int cap_slots,
+                        int floor_slots, Stream stream) {
     namespace cache = kernels::moe::cache;
     weights::Expert& ex = lw.moe.experts;
     if (ex.w13_format == weights::ExpertFormat::exl3 ||
@@ -2631,8 +2631,9 @@ std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, in
     for (std::size_t i = 0; i < src.size(); ++i) {
         if (src[i] != nullptr && (total[i] == 0 || total[i] % e != 0)) return 0;
     }
-    std::size_t vram = cache::bytes(experts, slots);
-    cache::Table t = cache::bind(w.heap.alloc(vram, 256), experts, slots);
+    const int cap = std::clamp(cap_slots, slots, experts);
+    std::size_t vram = cache::bytes(experts, cap);
+    cache::Table t = cache::bind(w.heap.alloc(vram, 256), experts, cap);
     std::array<void*, cache::k_max_planes> dst{};
     std::size_t layer_slot_bytes = 0;
     const int floor_clamped = std::min(floor_slots, slots);
@@ -2643,7 +2644,7 @@ std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, in
         if (cuda::vmm_supported() && pool >= k_vmm_plane_min_bytes) {
             MoeCachePlane mp{};
             mp.stride_bytes = stride;
-            mp.heap.reserve(pool);
+            mp.heap.reserve(static_cast<std::size_t>(cap) * stride);
             const std::size_t gran = mp.heap.granularity_bytes();
             mp.chunk_bytes = gran;
             const std::size_t floor_bytes =
@@ -2655,8 +2656,9 @@ std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, in
             layer_slot_bytes += stride;
             w.moe_cache_planes.push_back(std::move(mp));
         } else {
-            dst[i] = w.heap.alloc(pool, 256);
-            vram += pool;
+            const std::size_t cap_pool = static_cast<std::size_t>(cap) * stride;
+            dst[i] = w.heap.alloc(cap_pool, 256);
+            vram += cap_pool;
         }
         t.planes[static_cast<std::size_t>(t.plane_count++)] = cache::Plane{
             static_cast<const std::byte*>(src[i]), static_cast<std::byte*>(dst[i]), stride};
@@ -2667,7 +2669,10 @@ std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, in
     ex.w2 = dst[3] != nullptr ? dst[3] : ex.w2;
     ex.w2_scale = dst[4] != nullptr ? dst[4] : ex.w2_scale;
     ex.w2_factor = dst[5] != nullptr ? static_cast<const float*>(dst[5]) : ex.w2_factor;
-    cache::seed(t, stream);
+    cache::seed(t, slots, stream);
+    t.live_slots = slots;
+    t.min_occupied_slots = slots;
+    t.has_remapped = slots < experts;
     lw.moe.cache = t;
     w.moe_cache_slot_bytes += layer_slot_bytes;
     return vram;
@@ -2699,28 +2704,33 @@ void build_expert_sources(Weights& w, int experts) {
     }
 }
 
-void build_caches(Weights& w, const ResidencyPlan& residency, int experts, Stream stream) {
+void build_caches(Weights& w, const ResidencyPlan& residency, int experts, int extra_slots,
+                  Stream stream) {
     const moe_host::Plan& plan = residency.plan;
     std::size_t vram = 0;
     int cached = 0;
     int slots = 0;
+    int cap_slots = 0;
     w.moe_cache_planes.reserve(w.layers.size() * 2);
     for (std::size_t il = 0; il < w.layers.size(); ++il) {
         if (!plan.is_cached(static_cast<int>(il)) && !residency.elastic_full) continue;
         const int layer_slots = residency.elastic_full ? experts : plan.slots[il];
-        const std::size_t b =
-            cache_layer(w, w.layers[il], experts, layer_slots, residency.floor_slots, stream);
+        const int layer_cap = std::min(experts, layer_slots + extra_slots);
+        const std::size_t b = cache_layer(w, w.layers[il], experts, layer_slots, layer_cap,
+                                          residency.floor_slots, stream);
         if (b == 0) {
             perf::state().note("moe_cache", "unsupported expert layout: layer stays zero-copy");
             continue;
         }
         vram += b;
         slots = (slots == 0) ? layer_slots : std::min(slots, layer_slots);
+        cap_slots = (cap_slots == 0) ? layer_cap : std::min(cap_slots, layer_cap);
         ++cached;
     }
     cuda::sync_setup(stream);
     if (cached == 0) return;
     w.moe_cache_max_slots = slots;
+    w.moe_cache_cap_slots = cap_slots;
     w.moe_cache_live_slots = slots;
     w.moe_cache_floor_slots = std::min(residency.floor_slots, slots);
     char msg[224];
@@ -3259,7 +3269,9 @@ CheckpointLoad load_checkpoint_weights(const RuntimeConfig& cfg, const ModelConf
         log::info(msg);
     }
     vram_mark("repack");
-    build_caches(*w, residency, experts, stream);
+    const bool lend_slots = cfg.prefill_slot_lending && !cfg.cpu_expert_cores.empty() &&
+                            cuda::vmm_supported();
+    build_caches(*w, residency, experts, lend_slots ? k_lend_extra_slots : 0, stream);
     vram_mark("expert caches");
     build_expert_sources(*w, experts);
     w->heap.trim();

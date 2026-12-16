@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/heap.h"
 #include "core/memory.h"
 #include "core/stream.h"
 #include "kernels/moe/cache.h"
@@ -40,8 +41,11 @@ class ExpertStream {
 
     static ExpertStream create(std::size_t ring_bytes, int groups);
 
-    explicit operator bool() const noexcept { return static_cast<bool>(ring_); }
-    std::size_t ring_bytes() const noexcept { return ring_.bytes(); }
+    explicit operator bool() const noexcept { return ring_bytes_ > 0; }
+    std::size_t ring_bytes() const noexcept { return ring_bytes_; }
+    bool mapped() const noexcept { return ring_.mapped_bytes() >= ring_bytes_ && ring_bytes_ > 0; }
+    void map();
+    void unmap();
     int groups() const noexcept { return groups_; }
 
     int capacity(const ExpertSource& src, const weights::Expert& ex, bool is_gate_up) const noexcept;
@@ -50,7 +54,8 @@ class ExpertStream {
     void end(const ExpertStreamBatch& batch, Stream compute);
 
   private:
-    cuda::DeviceBuffer ring_;
+    cuda::Heap ring_;
+    std::size_t ring_bytes_ = 0;
     cuda::OwnedStream copy_;
     std::vector<cuda::Event> ready_;
     std::vector<cuda::Event> free_;

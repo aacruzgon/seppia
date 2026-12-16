@@ -344,6 +344,9 @@ Options options_from_env(Options base) {
         }
         base.moe_cache_lfu_decay = d;
     }
+    if (!env::str("SEPPIA_PREFILL_LEND").empty()) {
+        base.prefill_slot_lending = parse_env_bool("SEPPIA_PREFILL_LEND");
+    }
     if (!env::str("SEPPIA_CPU_EXPERT_FILL_OVERLAP").empty()) {
         base.cpu_expert_fill_overlap = parse_env_bool("SEPPIA_CPU_EXPERT_FILL_OVERLAP");
     }

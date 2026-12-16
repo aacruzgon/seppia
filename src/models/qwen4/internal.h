@@ -54,6 +54,8 @@ namespace seppia::models::qwen4 {
 
 inline constexpr int k_kv_grow_init_tokens = 16384;
 inline constexpr int k_kv_grow_step_tokens = 8192;
+inline constexpr int k_lend_extra_slots = 32;
+inline constexpr int k_lend_min_tokens = 128;
 inline constexpr std::array<int, 4> k_wide_buckets = {16, 32, 64, 128};
 
 constexpr int wide_bucket_index(int n) noexcept {
@@ -62,6 +64,25 @@ constexpr int wide_bucket_index(int n) noexcept {
     }
     return -1;
 }
+
+struct LendScratch {
+    cuda::Heap heap;
+    std::size_t full_bytes = 0;
+    std::size_t resident_bytes = 0;
+
+    void resize(std::size_t bytes) {
+        if (heap.base() == nullptr || bytes > full_bytes) {
+            heap.release();
+            heap.reserve(bytes);
+        }
+        full_bytes = bytes;
+        resident_bytes = bytes;
+        heap.grow(bytes);
+    }
+    void* data() const noexcept { return heap.base(); }
+    std::size_t capacity_bytes() const noexcept { return heap.mapped_bytes(); }
+    explicit operator bool() const noexcept { return heap.base() != nullptr; }
+};
 
 struct MoeCachePlane {
     cuda::Heap heap;
@@ -197,6 +218,7 @@ struct Weights {
     std::vector<cuda::PinnedHost> moe_pinned;
     std::vector<MoeCachePlane> moe_cache_planes;
     int moe_cache_max_slots = 0;
+    int moe_cache_cap_slots = 0;
     int moe_cache_live_slots = 0;
     int moe_cache_floor_slots = 0;
     std::size_t moe_cache_slot_bytes = 0;
@@ -361,7 +383,13 @@ struct State {
     std::size_t gdn_norm_counter_bytes = 0;
 
     cuda::Arena decode_scratch;
-    cuda::Arena prefill_scratch;
+    LendScratch prefill_scratch;
+    bool lend_on = false;
+    bool lent = false;
+    uint64_t lend_count = 0;
+    uint64_t lend_borrow_ns = 0;
+    uint64_t lend_return_ns = 0;
+    int lend_decode_slots = 0;
     int prefill_chunk_cap = 0;
 
     cuda::MappedHost cpu_mailbox;
@@ -582,6 +610,9 @@ class Qwen4Runtime final : public ModelRuntime {
     std::size_t prefill_ring_target_bytes() const noexcept;
     void init_expert_stream();
     void refresh_expert_stream();
+    bool borrow_prefill_vram();
+    void return_prefill_vram();
+    void regrow_moe_cache();
     void set_kv_mapped_tokens(int target_tokens);
     void grow_kv_mapped(int target_tokens);
     void shrink_kv_mapped(int target_tokens);

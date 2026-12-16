@@ -60,6 +60,7 @@ static_assert(std::is_trivially_copyable_v<StagePlanes>);
 std::size_t bytes(int experts, int slots) noexcept;
 Table bind(void* base, int experts, int slots);
 void seed(const Table& t, cudaStream_t stream);
+void seed(const Table& t, int live_slots, cudaStream_t stream);
 void resize(Table& t, int live_slots, cudaStream_t stream);
 void remap(const Table& t, const int32_t* idx, int n, int32_t* out, cudaStream_t stream);
 void split_tiles(const Table& t, const RouteWork& work, TileDesc* hit_tiles, int32_t* hit_n,

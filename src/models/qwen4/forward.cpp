@@ -2597,7 +2597,24 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
     const bool record_taps =
         req.record_taps && active_drafter != nullptr && active_drafter->has_taps() && num_taps_ > 0;
 
-    const int chunk_cap = prefill_chunk_cap();
+    struct LendGuard {
+        Qwen4Runtime* rt = nullptr;
+        ~LendGuard() noexcept {
+            if (rt == nullptr) return;
+            try {
+                rt->return_prefill_vram();
+            } catch (...) {
+                perf::state().note("prefill_lend", "returning lent VRAM to the expert cache failed");
+            }
+        }
+    } lend_guard{};
+    bool full_scratch = !state_->lend_on;
+    if (state_->lend_on && total >= k_lend_min_tokens) {
+        lend_guard.rt = this;
+        full_scratch = borrow_prefill_vram();
+    }
+    const int chunk_cap =
+        full_scratch ? prefill_chunk_cap() : std::min(prefill_chunk_cap(), k_lend_min_tokens - 1);
     const int hidden = model_.hidden;
     const int hc_count = model_.hc_count > 0 ? model_.hc_count : k_hc_count;
     const int hc_dim = hc_count * hidden;
@@ -2685,7 +2702,7 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
             if (st != nullptr) st->xs_armed = false;
         }
     } xs_guard{state_.get()};
-    const bool use_stream = static_cast<bool>(state_->expert_stream);
+    const bool use_stream = static_cast<bool>(state_->expert_stream) && state_->expert_stream.mapped();
     if (use_stream) refresh_expert_stream();
 
     int done = 0;

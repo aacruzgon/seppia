@@ -111,18 +111,18 @@ __device__ __forceinline__ void copy_plane_jobs(const Plane& pl, std::size_t job
     }
 }
 
-__global__ void seed_kernel(Table t) {
+__global__ void seed_kernel(Table t, int live) {
     const int tid = static_cast<int>(threadIdx.x);
     if (tid < t.experts) {
-        t.expert_slot[tid] = tid < t.slots ? tid : -1;
+        t.expert_slot[tid] = tid < live ? tid : -1;
         t.expert_key[tid] = k_lfu_unseen;
     }
     if (tid < t.slots) {
-        t.slot_expert[tid] = tid;
+        t.slot_expert[tid] = tid < live ? tid : -1;
         t.slot_stamp[tid] = 0;
     }
     if (tid < k_ctl_words) {
-        t.ctl[tid] = tid == 3 ? static_cast<uint32_t>(t.slots) : 0u;
+        t.ctl[tid] = tid == 3 ? static_cast<uint32_t>(live) : 0u;
     }
     if (tid == 0) *t.stats = Stats{};
 }
@@ -464,9 +464,12 @@ Table bind(void* base, int experts, int slots) {
     return t;
 }
 
-void seed(const Table& t, cudaStream_t stream) {
+void seed(const Table& t, cudaStream_t stream) { seed(t, t.slots, stream); }
+
+void seed(const Table& t, int live_slots, cudaStream_t stream) {
     validate(t);
-    seed_kernel<<<1, block_threads(t.experts), 0, stream>>>(t);
+    SEPPIA_CHECK(live_slots > 0 && live_slots <= t.slots, "moe::cache::seed: live_slots out of range");
+    seed_kernel<<<1, block_threads(t.experts), 0, stream>>>(t, live_slots);
     CUDA_CHECK(cudaGetLastError());
     for (int p = 0; p < t.plane_count; ++p) {
         const Plane& pl = t.planes[static_cast<std::size_t>(p)];
@@ -476,7 +479,7 @@ void seed(const Table& t, cudaStream_t stream) {
                          (reinterpret_cast<std::uintptr_t>(pl.dst) & 15u) == 0,
                      "moe::cache::seed: plane must be 16-byte aligned");
         CUDA_CHECK(cudaMemcpyAsync(pl.dst, pl.src,
-                                   static_cast<std::size_t>(t.slots) * pl.stride_bytes,
+                                   static_cast<std::size_t>(live_slots) * pl.stride_bytes,
                                    cudaMemcpyDefault, stream));
     }
 }
