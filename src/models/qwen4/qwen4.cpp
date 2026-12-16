@@ -376,6 +376,7 @@ void Qwen4Runtime::init_cpu_experts() {
         return;
     }
     state_->cpu_mailbox = std::move(*mailbox);
+    std::memset(state_->cpu_mailbox.data(), 0, layout.total_bytes + kernels::cpu::k_line_bytes);
     state_->cpu_ctl = cuda::DeviceBuffer(64);
     state_->cpu_ctl.zero_async(stream_.get());
     state_->cpu_miss_stamp = cuda::DeviceBuffer(
