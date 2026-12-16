@@ -30,17 +30,24 @@ struct PoolShape {
     int experts = 0;
 };
 
+struct PoolTiming {
+    uint64_t park_after_ns = 50'000'000;
+    uint64_t arm_grace_ns = 2'000'000'000;
+    uint64_t doze_ns = 500'000;
+};
+
 struct PoolStats {
     uint64_t requests = 0;
     uint64_t jobs = 0;
     uint64_t busy_ns = 0;
     uint64_t rejected = 0;
+    uint64_t late_wakes = 0;
 };
 
 class Pool {
   public:
     Pool(PoolShape shape, std::vector<LayerExperts> layers, std::span<const int> cpus,
-         std::byte* mailbox);
+         std::byte* mailbox, PoolTiming timing = {});
     ~Pool() noexcept;
 
     Pool(const Pool&) = delete;
@@ -60,7 +67,8 @@ class Pool {
     struct Plan;
 
     void run(int tid, int cpu) noexcept;
-    bool wait_request(uint32_t& seen) noexcept;
+    bool wait_request(int tid, uint32_t& seen) noexcept;
+    bool park_due(uint64_t idle_since) const noexcept;
     void serve(int tid, uint32_t seq, uint64_t gen) noexcept;
     bool validate(const Request& req) const noexcept;
     void gate_up(int tid, const Plan& plan) noexcept;
@@ -70,6 +78,7 @@ class Pool {
     void finish(uint32_t seq, Status status, uint64_t gen) noexcept;
 
     PoolShape shape_;
+    PoolTiming timing_;
     MailboxLayout layout_;
     std::vector<LayerExperts> layers_;
     std::byte* mailbox_ = nullptr;
@@ -83,6 +92,7 @@ class Pool {
     alignas(k_line_bytes) std::atomic<uint32_t> served_{0};
     alignas(k_line_bytes) std::atomic<bool> armed_{false};
     std::atomic<uint32_t> wake_gen_{0};
+    std::atomic<uint64_t> armed_at_ns_{0};
     std::atomic<int> parked_{0};
     std::atomic<bool> stop_{false};
     std::atomic<int> pinned_{0};
@@ -91,6 +101,7 @@ class Pool {
     std::atomic<uint64_t> stat_jobs_{0};
     std::atomic<uint64_t> stat_busy_ns_{0};
     std::atomic<uint64_t> stat_rejected_{0};
+    std::atomic<uint64_t> stat_late_wakes_{0};
     std::vector<std::thread> workers_;
 };
 

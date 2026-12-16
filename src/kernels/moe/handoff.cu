@@ -254,6 +254,14 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     }
 }
 
+__device__ void note_error(uint32_t* error, uint32_t flag, int counter, int layer) {
+    st_release_sys(error + counter, ld_relaxed_sys(error + counter) + 1u);
+    if (ld_relaxed_sys(error + k_error_first_layer) == 0u) {
+        st_release_sys(error + k_error_first_layer, static_cast<uint32_t>(layer) + 1u);
+    }
+    st_release_sys(error + k_error_flags, ld_relaxed_sys(error + k_error_flags) | flag);
+}
+
 __global__ void __launch_bounds__(k_threads)
 collect_kernel(const std::byte* mailbox, const uint32_t* ctl, uint32_t* error, int tokens, int hidden,
                float* __restrict__ rows, std::size_t stride, long long timeout_ns) {
@@ -265,12 +273,13 @@ collect_kernel(const std::byte* mailbox, const uint32_t* ctl, uint32_t* error, i
         const auto* resp = reinterpret_cast<const mb::Response*>(mailbox + layout.response);
         const auto* done = reinterpret_cast<const uint32_t*>(&resp->done);
         const uint32_t want = ctl[0];
+        const int layer = reinterpret_cast<const mb::Request*>(mailbox + layout.request)->layer;
         const unsigned long long t0 = global_ns();
         int state = 1;
         while (ld_relaxed_sys(done) != want) {
             if (static_cast<long long>(global_ns() - t0) > timeout_ns) {
                 state = 0;
-                st_release_sys(error, k_error_timeout);
+                note_error(error, k_error_timeout, k_error_timeouts, layer);
                 break;
             }
         }
@@ -279,7 +288,7 @@ collect_kernel(const std::byte* mailbox, const uint32_t* ctl, uint32_t* error, i
             const auto* status = reinterpret_cast<const uint32_t*>(&resp->status);
             if (ld_relaxed_sys(status) != static_cast<uint32_t>(mb::Status::ok)) {
                 state = 0;
-                st_release_sys(error, k_error_status);
+                note_error(error, k_error_status, k_error_bad_status, layer);
             }
         }
         ok = state;

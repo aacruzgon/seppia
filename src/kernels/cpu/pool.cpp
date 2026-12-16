@@ -52,8 +52,8 @@ struct Pool::Plan {
 };
 
 Pool::Pool(PoolShape shape, std::vector<LayerExperts> layers, std::span<const int> cpus,
-           std::byte* mailbox)
-    : shape_(shape), layout_(mailbox_layout(shape.hidden)), layers_(std::move(layers)),
+           std::byte* mailbox, PoolTiming timing)
+    : shape_(shape), timing_(timing), layout_(mailbox_layout(shape.hidden)), layers_(std::move(layers)),
       mailbox_(mailbox) {
     SEPPIA_CHECK(mailbox_ != nullptr, "cpu::Pool: null mailbox");
     SEPPIA_CHECK(reinterpret_cast<std::uintptr_t>(mailbox_) % k_line_bytes == 0,
@@ -94,6 +94,7 @@ Pool::~Pool() noexcept {
 }
 
 void Pool::arm() noexcept {
+    armed_at_ns_.store(now_ns(), std::memory_order_relaxed);
     armed_.store(true, std::memory_order_release);
     wake_gen_.fetch_add(1, std::memory_order_acq_rel);
     if (parked_.load(std::memory_order_acquire) > 0) {
@@ -116,7 +117,8 @@ PoolStats Pool::stats() const noexcept {
     return PoolStats{stat_requests_.load(std::memory_order_relaxed),
                      stat_jobs_.load(std::memory_order_relaxed),
                      stat_busy_ns_.load(std::memory_order_relaxed),
-                     stat_rejected_.load(std::memory_order_relaxed)};
+                     stat_rejected_.load(std::memory_order_relaxed),
+                     stat_late_wakes_.load(std::memory_order_relaxed)};
 }
 
 void Pool::run(int tid, int cpu) noexcept {
@@ -124,16 +126,21 @@ void Pool::run(int tid, int cpu) noexcept {
     started_.fetch_add(1, std::memory_order_release);
     uint32_t seen = served_.load(std::memory_order_acquire);
     uint64_t gen = 0;
-    while (wait_request(seen)) {
+    while (wait_request(tid, seen)) {
         serve(tid, seen, gen);
         ++gen;
     }
 }
 
-bool Pool::wait_request(uint32_t& seen) noexcept {
-    constexpr uint64_t k_idle_park_ns = 50'000'000;
+bool Pool::park_due(uint64_t idle_since) const noexcept {
+    const uint64_t now = now_ns();
+    const uint64_t armed_at = armed_at_ns_.load(std::memory_order_relaxed);
+    return now - idle_since > timing_.park_after_ns && now - armed_at > timing_.arm_grace_ns;
+}
+
+bool Pool::wait_request(int tid, uint32_t& seen) noexcept {
     constexpr uint32_t k_clock_every = 1024;
-    constexpr auto k_doze = std::chrono::microseconds(500);
+    const auto doze = std::chrono::nanoseconds(timing_.doze_ns);
     const auto seq = std::atomic_ref(at<Request>(mailbox_, layout_.request)->seq);
     uint32_t gen = wake_gen_.load(std::memory_order_acquire);
     uint64_t idle_since = now_ns();
@@ -152,13 +159,17 @@ bool Pool::wait_request(uint32_t& seen) noexcept {
             seen = s;
             return true;
         }
-        if (spin % k_clock_every == 0 && now_ns() - idle_since > k_idle_park_ns) {
+        if (spin % k_clock_every == 0 && park_due(idle_since)) {
             parked_.fetch_add(1, std::memory_order_acq_rel);
             while (wake_gen_.load(std::memory_order_acquire) == gen &&
                    seq.load(std::memory_order_acquire) == seen && !stop_.load(std::memory_order_acquire)) {
-                std::this_thread::sleep_for(k_doze);
+                std::this_thread::sleep_for(doze);
             }
             parked_.fetch_sub(1, std::memory_order_acq_rel);
+            if (tid == 0 && seq.load(std::memory_order_acquire) != seen &&
+                wake_gen_.load(std::memory_order_acquire) == gen) {
+                stat_late_wakes_.fetch_add(1, std::memory_order_relaxed);
+            }
             gen = wake_gen_.load(std::memory_order_acquire);
             idle_since = now_ns();
             continue;

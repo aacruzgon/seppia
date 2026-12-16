@@ -373,6 +373,7 @@ struct State {
     cuda::Event cpu_fill_join;
     kernels::moe::handoff::Channel cpu_channel{};
     bool cpu_fill_pending = false;
+    uint64_t cpu_errors_seen = 0;
 
     cuda::MappedHost route_trace;
     uint32_t route_trace_cap = 0;
@@ -683,5 +684,7 @@ class Qwen4Runtime final : public ModelRuntime {
     std::vector<int> verify_widths_;
     bool graphs_enabled_ = true;
 };
+
+void check_cpu_experts(State& st);
 
 }  // namespace seppia::models::qwen4

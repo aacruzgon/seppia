@@ -125,7 +125,7 @@ VRAM hit rate (63% here in bench; 79% in the steady-state ppl run) or a faster G
 |---|---|---|
 | 52badbd | `cudaErrorMisalignedAddress` on the first decode. q8_K blocks are 292 bytes, so the 8-byte store of the quants into the mailbox was misaligned | two 4-byte stores |
 | 52badbd | The log said "5 cores (3 pinned)": the pin count was read before the workers ran | the pool constructor waits until every worker has pinned |
-| 6fed0aa | DFlash2's first request took 82 s, about 40 collect timeouts of 2 s: the wide verify pass never armed the parked pool | arm in `run_wide_layers`; idle workers now doze-poll the request word every 500 µs, so a missed arm costs ≤0.5 ms instead of a timeout |
+| 6fed0aa | DFlash2's first request took 82 s, about 40 collect timeouts of 2 s: one decode-path forward ran while the pool was parked and was never woken | idle workers now doze-poll the request word every 500 µs, so a missed arm costs ≤0.5 ms instead of a timeout. The arm also added to `run_wide_layers` is not the fix: the wide verify pass runs with `is_prefill=true` and never uses the CPU path (found on 2026-12-16 while reviewing the merge). The forward that missed the arm is not identified |
 | 6fed0aa | The MTP head's MoE layer would have reached the CPU with a bogus layer index | the CPU path runs only for the model's own layers and windows of ≤8 tokens |
 
 After 6fed0aa, no run raised a GPU error flag (timeout or bad status). `test_kernels_cpu_moe` passes, as do

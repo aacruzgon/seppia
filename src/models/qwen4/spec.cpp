@@ -45,6 +45,7 @@ SampledToken sample_token_host(State& st, int vocab_size, Stream stream,
     CUDA_CHECK(cudaMemcpyAsync(st.host_out_token_pinned, st.dev_argmax, sizeof(int32_t),
                                cudaMemcpyDeviceToHost, stream));
     cuda::sync_download(stream);
+    check_cpu_experts(st);
     return SampledToken{*st.host_out_token_pinned, masked};
 }
 
@@ -212,6 +213,7 @@ Qwen4Runtime::WideVerifyOut Qwen4Runtime::verify_wide_round(
                                    static_cast<std::size_t>(m) * sizeof(int32_t),
                                    cudaMemcpyDeviceToHost, stream_.get()));
         cuda::sync_download(stream_.get());
+        check_cpu_experts(*state_);
         (void)match_wide_slice(std::span<const int32_t>(host_res, static_cast<std::size_t>(m)),
                                batch_tokens, 0, out.accepted, out.next_tok);
     } else {
@@ -253,6 +255,7 @@ Qwen4Runtime::WideVerifyOut Qwen4Runtime::verify_wide_round(
                                        static_cast<std::size_t>(slice_m) * sizeof(int32_t),
                                        cudaMemcpyDeviceToHost, stream_.get()));
             cuda::sync_download(stream_.get());
+            check_cpu_experts(*state_);
 
             mismatch = match_wide_slice(
                 std::span<const int32_t>(state_->host_draft_tokens_pinned,
@@ -403,6 +406,7 @@ SpecStats Qwen4Runtime::run_plain_decode(
             CUDA_CHECK(cudaMemcpyAsync(state_->host_out_token_pinned, state_->dev_argmax,
                                        sizeof(int32_t), cudaMemcpyDeviceToHost, stream_.get()));
             cuda::sync_download(stream_.get());
+            check_cpu_experts(*state_);
             next_tok_pruned = *state_->host_out_token_pinned;
             have_pruned_tok = true;
         } else {
@@ -616,6 +620,7 @@ SpecStats Qwen4Runtime::run_spec_decode(
                                        static_cast<std::size_t>(k_max_decode_m) * sizeof(int32_t),
                                        cudaMemcpyDeviceToHost, stream_.get()));
             cuda::sync_download(stream_.get());
+            check_cpu_experts(*state_);
 
             accepted = std::clamp(state_->host_accept_pinned->accepted, 0, k_max_decode_m - 1);
             next_tok = state_->host_accept_pinned->next;
@@ -675,6 +680,7 @@ SpecStats Qwen4Runtime::run_spec_decode(
                                                sizeof(int32_t), cudaMemcpyDeviceToHost,
                                                stream_.get()));
                     cuda::sync_download(stream_.get());
+                    check_cpu_experts(*state_);
                     single_tok = *state_->host_out_token_pinned;
                 } else {
                     const float* logits = decode_logits(anchor, round_pos);
@@ -758,6 +764,7 @@ SpecStats Qwen4Runtime::run_spec_decode(
                                        sizeof(kernels::head::AcceptResult), cudaMemcpyDeviceToHost,
                                        stream_.get()));
             cuda::sync_download(stream_.get());
+            check_cpu_experts(*state_);
 
             accepted = std::clamp(state_->host_accept_pinned->accepted, 0, k_draft);
             next_tok = state_->host_accept_pinned->next;
