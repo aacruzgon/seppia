@@ -46,6 +46,8 @@
 #include <optional>
 #include <span>
 #include <future>
+#include <utility>
+#include <functional>
 #include <thread>
 #include <variant>
 #include <string>
@@ -270,6 +272,25 @@ struct GraphKey {
     int pruned_top_k = 0;
     bool tree_mode = false;
     bool operator==(const GraphKey&) const noexcept = default;
+};
+
+struct SplitTail {
+    cudaGraphExec_t exec = nullptr;
+    SplitTail() noexcept = default;
+    explicit SplitTail(cudaGraphExec_t e) noexcept : exec(e) {}
+    ~SplitTail() noexcept {
+        if (exec != nullptr) (void)cudaGraphExecDestroy(exec);
+    }
+    SplitTail(const SplitTail&) = delete;
+    SplitTail& operator=(const SplitTail&) = delete;
+    SplitTail(SplitTail&& o) noexcept : exec(std::exchange(o.exec, nullptr)) {}
+    SplitTail& operator=(SplitTail&& o) noexcept {
+        if (this != &o) {
+            if (exec != nullptr) (void)cudaGraphExecDestroy(exec);
+            exec = std::exchange(o.exec, nullptr);
+        }
+        return *this;
+    }
 };
 
 struct WideGraphKey {
@@ -611,6 +632,7 @@ class Qwen4Runtime final : public ModelRuntime {
     void populate_wide_commit_descs();
     void clear_all_graphs() noexcept {
         graphs_.clear();
+        split_graphs_.clear();
         wide_graphs_.clear();
         wide_commit_graphs_.clear();
     }
@@ -708,7 +730,10 @@ class Qwen4Runtime final : public ModelRuntime {
     void emit_wide_greedy_head(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> final_h) const;
     void emit_decode_full(nn::Ctx& c, int m, bool deferred_commit, bool sparse_qsa = true,
                           HeadMode head_mode = HeadMode::full_logits, int pruned_top_k = 0,
-                          const kernels::TreeSpec* tree_spec_dev = nullptr) const;
+                          const kernels::TreeSpec* tree_spec_dev = nullptr, int split_layer = -1,
+                          const std::function<void()>* on_split = nullptr) const;
+    model::GraphCaptureResult capture_or_replay_split(const GraphKey& key, int m, bool sparse_qsa,
+                                                      HeadMode head_mode, int pruned_top_k);
     const float* run_decode_impl(int m, bool allow_graph, bool deferred_commit,
                                  HeadMode head_mode = HeadMode::full_logits, int pruned_top_k = 0,
                                  const kernels::TreeSpec* tree_spec_dev = nullptr);
@@ -742,6 +767,8 @@ class Qwen4Runtime final : public ModelRuntime {
     int num_taps_ = 0;
     bool wants_raw_hc_ = false;
     model::GraphCache<GraphKey, std::monostate, 64> graphs_;
+    model::GraphCache<GraphKey, SplitTail, 32> split_graphs_;
+    int decode_split_layer_ = 0;
     model::GraphCache<WideGraphKey, WideGraphPayload, 32> wide_graphs_;
     model::GraphCache<WideCommitGraphKey, std::monostate, 16> wide_commit_graphs_;
     std::vector<int> verify_widths_;

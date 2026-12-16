@@ -284,6 +284,7 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     tap_slot_.assign(static_cast<std::size_t>(model_.num_layers), -1);
 
     vram_mark("context+streams");
+    decode_split_layer_ = env::integer_or("SEPPIA_DECODE_GRAPH_SPLIT", 0);
     weights_ = load_weights(cfg_, model_, stream_.get());
     vram_mark("load_weights rest");
     init_cpu_experts();

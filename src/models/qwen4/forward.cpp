@@ -1934,7 +1934,8 @@ void Qwen4Runtime::seal_step_all_layers(int m, cudaStream_t stream) const {
 
 void Qwen4Runtime::emit_decode_full(nn::Ctx& c, int m, bool deferred_commit, bool sparse_qsa,
                                     HeadMode head_mode, int pruned_top_k,
-                                    const kernels::TreeSpec* tree_spec_dev) const {
+                                    const kernels::TreeSpec* tree_spec_dev, int split_layer,
+                                    const std::function<void()>* on_split) const {
     const int hidden = model_.hidden;
     const int hc_count = model_.hc_count > 0 ? model_.hc_count : k_hc_count;
     const int hc_dim = hc_count * hidden;
@@ -1977,6 +1978,18 @@ void Qwen4Runtime::emit_decode_full(nn::Ctx& c, int m, bool deferred_commit, boo
     bool hc_norm_valid = false;
     bool hc_q8_valid = false;
     for (int il = 0; il < model_.num_layers; ++il) {
+        if (il == split_layer && on_split != nullptr && !c.is_measuring()) {
+            if (state_->cpu_pf_layer >= 0) {
+                state_->cpu_pf_done.wait(c.stream);
+                state_->cpu_pf_layer = -1;
+            }
+            if (state_->cpu_fill_pending) {
+                state_->cpu_fill_join.record(state_->cpu_fill_stream.get());
+                state_->cpu_fill_join.wait(c.stream);
+                state_->cpu_fill_pending = false;
+            }
+            (*on_split)();
+        }
         run_layer(c, il, hc_state, hc_norm, hc_norm_valid, hc_q8_valid,
                   next_layer_norm_w(il, model_.num_layers, true),
                   next_layer_wants_hc_q8(il, model_.num_layers, true, m), 0, state_->dev_pos,
@@ -2083,7 +2096,19 @@ const float* Qwen4Runtime::run_decode_impl(int m, bool allow_graph, bool record_
     const int top_blocks = idx_budget / idx_ratio;
     const bool sparse_qsa = top_blocks > 0 && ((state_->cur_pos + m) / idx_ratio) > top_blocks;
 
-    if (use_graph) {
+    const bool split_graph = use_graph && decode_split_layer_ > 0 &&
+                             decode_split_layer_ < model_.num_layers && !record_snapshots && !is_tree;
+    if (split_graph) {
+        const GraphKey key{m, false, sparse_qsa, head_mode,
+                           head_mode == HeadMode::pruned_topk ? pruned_top_k : 0, false};
+        const auto r = capture_or_replay_split(key, m, sparse_qsa, head_mode, pruned_top_k);
+        if (r.status == model::GraphReplay::fallback) {
+            nn::Ctx c = nn::Ctx::over(state_->decode_scratch.data(),
+                                      state_->decode_scratch.capacity_bytes(), stream_.get());
+            emit_decode_full(c, m, false, sparse_qsa, head_mode, pruned_top_k, nullptr);
+        }
+        model::record_graph_result(perf::state().decode_graph, r);
+    } else if (use_graph) {
         const GraphKey key{m, record_snapshots, sparse_qsa, head_mode,
                            head_mode == HeadMode::pruned_topk ? pruned_top_k : 0, is_tree};
         const auto r = model::capture_or_replay(graphs_, key, stream_.get(), [&] {
@@ -2120,6 +2145,60 @@ const float* Qwen4Runtime::run_decode_impl(int m, bool allow_graph, bool record_
     }
 
     return state_->dev_logits;
+}
+
+model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& key, int m,
+                                                                bool sparse_qsa, HeadMode head_mode,
+                                                                int pruned_top_k) {
+    Stream stream = stream_.get();
+    if (auto* hit = split_graphs_.find(key)) {
+        CUDA_CHECK(cudaGraphLaunch(hit->exec, stream));
+        CUDA_CHECK(cudaGraphLaunch(hit->payload.exec, stream));
+        return {model::GraphReplay::hit, nullptr};
+    }
+    cudaGraph_t head = nullptr;
+    cudaGraph_t tail = nullptr;
+    auto discard = [&](const char* why) -> model::GraphCaptureResult {
+        cudaStreamCaptureStatus st = cudaStreamCaptureStatusNone;
+        if (cudaStreamIsCapturing(stream, &st) == cudaSuccess && st != cudaStreamCaptureStatusNone) {
+            cudaGraph_t g = nullptr;
+            (void)cudaStreamEndCapture(stream, &g);
+            if (g != nullptr) (void)cudaGraphDestroy(g);
+        }
+        if (head != nullptr) (void)cudaGraphDestroy(head);
+        if (tail != nullptr) (void)cudaGraphDestroy(tail);
+        (void)cudaGetLastError();
+        return {model::GraphReplay::fallback, why};
+    };
+    if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) != cudaSuccess) {
+        return discard("split_capture_begin");
+    }
+    try {
+        nn::Ctx c = nn::Ctx::over(state_->decode_scratch.data(),
+                                  state_->decode_scratch.capacity_bytes(), stream);
+        const std::function<void()> on_split = [&] {
+            CUDA_CHECK(cudaStreamEndCapture(stream, &head));
+            CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
+        };
+        emit_decode_full(c, m, false, sparse_qsa, head_mode, pruned_top_k, nullptr,
+                         decode_split_layer_, &on_split);
+        CUDA_CHECK(cudaStreamEndCapture(stream, &tail));
+    } catch (const std::exception&) {
+        return discard("split_capture");
+    }
+    if (head == nullptr || tail == nullptr) return discard("split_capture_empty");
+    model::detail::GraphExecHandle head_exec;
+    model::detail::GraphExecHandle tail_exec;
+    if (cudaGraphInstantiate(&head_exec.exec, head, 0) != cudaSuccess ||
+        cudaGraphInstantiate(&tail_exec.exec, tail, 0) != cudaSuccess) {
+        return discard("split_instantiate");
+    }
+    (void)cudaGraphDestroy(head);
+    (void)cudaGraphDestroy(tail);
+    auto& entry = split_graphs_.insert(key, head_exec.release(), SplitTail{tail_exec.release()});
+    CUDA_CHECK(cudaGraphLaunch(entry.exec, stream));
+    CUDA_CHECK(cudaGraphLaunch(entry.payload.exec, stream));
+    return {model::GraphReplay::captured, nullptr};
 }
 
 void Qwen4Runtime::upload_ple_prev_from_history() {
