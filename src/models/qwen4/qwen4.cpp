@@ -279,7 +279,8 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     if (!state_->state_trace_path.empty() && state_->route_trace_cap > 0) {
         constexpr uint32_t k_state_trace_tokens = 6144;
         auto mapped = cuda::try_map(static_cast<std::size_t>(k_state_trace_tokens) *
-                                    static_cast<std::size_t>(model_.num_layers) * 2 *
+                                    static_cast<std::size_t>(model_.num_layers) *
+                                    kernels_q4::k_state_trace_slots *
                                     static_cast<std::size_t>(model_.hidden) * sizeof(uint16_t));
         if (mapped.has_value()) {
             state_->state_trace = std::move(*mapped);
@@ -586,12 +587,14 @@ void Qwen4Runtime::dump_state_trace() const noexcept {
     const uint32_t tokens = std::min(routed, state_->state_trace_cap);
     std::FILE* f = os::open_file_write(state_->state_trace_path);
     if (f == nullptr) return;
-    const uint32_t hdr[4] = {0x53545453u, static_cast<uint32_t>(model_.num_layers),
+    const uint32_t hdr[4] = {0x53545453u + kernels_q4::k_state_trace_slots,
+                             static_cast<uint32_t>(model_.num_layers),
                              static_cast<uint32_t>(model_.hidden), tokens};
     std::fwrite(hdr, sizeof(hdr), 1, f);
     std::fwrite(state_->state_trace.data(),
-                static_cast<std::size_t>(tokens) * static_cast<std::size_t>(model_.num_layers) * 2 *
-                    static_cast<std::size_t>(model_.hidden) * sizeof(uint16_t),
+                static_cast<std::size_t>(tokens) * static_cast<std::size_t>(model_.num_layers) *
+                    kernels_q4::k_state_trace_slots * static_cast<std::size_t>(model_.hidden) *
+                    sizeof(uint16_t),
                 1, f);
     std::fclose(f);
     char msg[160];

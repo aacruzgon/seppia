@@ -2240,7 +2240,7 @@ __global__ void state_trace_kernel(const uint4* __restrict__ x, int tokens, int 
     const int tok = i / vec_per_row;
     const uint32_t pos = *counter + static_cast<uint32_t>(tok);
     if (pos >= cap_tokens) return;
-    const std::size_t row = (static_cast<std::size_t>(pos) * layers + layer) * 2 + slot;
+    const std::size_t row = (static_cast<std::size_t>(pos) * layers + layer) * k_state_trace_slots + slot;
     trace[row * vec_per_row + (i - tok * vec_per_row)] = x[i];
 }
 
@@ -2249,7 +2249,7 @@ __global__ void state_trace_kernel(const uint4* __restrict__ x, int tokens, int 
 void state_trace(const __nv_bfloat16* x, int tokens, int hidden, int layer, int layers, int slot,
                  uint16_t* trace, const uint32_t* counter, uint32_t cap_tokens, cudaStream_t stream) {
     SEPPIA_CHECK(x != nullptr && trace != nullptr && counter != nullptr && hidden % 8 == 0 &&
-                     slot >= 0 && slot < 2,
+                     slot >= 0 && slot < k_state_trace_slots,
                  "qwen4::state_trace: invalid input");
     const int vec = hidden / 8;
     const int n = tokens * vec;

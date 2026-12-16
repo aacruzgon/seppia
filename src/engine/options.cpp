@@ -352,6 +352,9 @@ Options options_from_env(Options base) {
     if (const std::string v = env::str("SEPPIA_CPU_EXPERT_PREFETCH"); !v.empty()) {
         base.cpu_expert_prefetch = parse_expert_fills("SEPPIA_CPU_EXPERT_PREFETCH", v);
     }
+    if (!env::str("SEPPIA_CPU_EXPERT_PREFETCH_FROM_ATTN").empty()) {
+        base.cpu_expert_prefetch_from_attn = parse_env_bool("SEPPIA_CPU_EXPERT_PREFETCH_FROM_ATTN");
+    }
     if (const std::string v = env::str("SEPPIA_MOE_LFU_DECAY"); !v.empty()) {
         const float d = env::floating_or("SEPPIA_MOE_LFU_DECAY", 0.0f);
         if (!(d >= 0.0f && d < 1.0f)) {

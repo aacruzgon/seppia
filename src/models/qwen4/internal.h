@@ -530,6 +530,8 @@ class Qwen4Runtime final : public ModelRuntime {
     ~Qwen4Runtime() noexcept override;
     void dump_route_trace() const noexcept;
     void dump_state_trace() const noexcept;
+    void prefetch_from_attn_input(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
+                                  nn::Tensor<const __nv_bfloat16> x) const;
     void trace_state(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> x, int layer, int slot) const;
     void init_cpu_experts();
     void report_cpu_experts() const noexcept;

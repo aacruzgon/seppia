@@ -1665,7 +1665,8 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                     ? &weights_->layers[static_cast<std::size_t>(moe_layer + 1)]
                     : nullptr;
             const bool prefetch_next = next_lw != nullptr && next_lw->moe.cache.active() &&
-                                       moe_layer + 1 != state_->pf_barrier_layer;
+                                       moe_layer + 1 != state_->pf_barrier_layer &&
+                                       !cfg_.cpu_expert_prefetch_from_attn;
             if (prefetch_next) {
                 const cudaStream_t ps = state_->cpu_pf_stream.get();
                 state_->cpu_pf_fork.record(main_stream);
@@ -1873,6 +1874,15 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
                                           : nn::Tensor<const __nv_bfloat16>{},
                             inj.data, hc_q8_valid, want_attn_q8, attn_taps, num_taps_, prev_slot,
                             x_q8_ready);
+        if (state_->state_trace_cap > 0 && !is_prefill && !c.is_measuring() && layer_idx > 0) {
+            trace_state(c, x, layer_idx - 1, 2);
+        }
+        const bool prefetch_own = !is_prefill && !c.is_measuring() &&
+                                  cfg_.cpu_expert_prefetch_from_attn &&
+                                  state_->cpu_channel.active() && state_->cpu_channel.prefetch > 0 &&
+                                  lw.moe.cache.active() &&
+                                  tokens <= kernels::moe::handoff::k_max_tokens;
+        if (prefetch_own) prefetch_from_attn_input(c, lw, layer_idx, x);
         auto attn_out =
             lw.full_attn
                 ? run_qsa_layer(c, lw, full_attn_index(layer_idx, full_iv), x, x_q8_ready, pos0,
@@ -1889,6 +1899,7 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
                 hc_norm.data, tokens, hidden, hc_count, model_.rms_norm_eps, c.stream,
                 emit_mlp_q8 ? q8.qs : nullptr, emit_mlp_q8 ? q8.ds : nullptr);
         }
+        if (prefetch_own) state_->cpu_pf_xread.wait(c.stream);
         hc_norm_valid = true;
     }
 
@@ -1922,6 +1933,32 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
             hc_q8_valid = false;
         }
     }
+}
+
+void Qwen4Runtime::prefetch_from_attn_input(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
+                                            nn::Tensor<const __nv_bfloat16> x) const {
+    const kernels::moe::Shape shape = nn::moe_shape(model_);
+    const cudaStream_t ps = state_->cpu_pf_stream.get();
+    state_->cpu_pf_fork.record(c.stream);
+    state_->cpu_pf_fork.wait(ps);
+    kernels::dense::Router pcall{};
+    pcall.x_bf16 = x.data;
+    pcall.m = x.rows;
+    pcall.w_bf16 = lw.moe.router_w;
+    pcall.idx = state_->cpu_pf_idx;
+    pcall.wts = state_->cpu_pf_wts;
+    pcall.hidden = shape.hidden;
+    pcall.experts = shape.experts;
+    pcall.top_k = shape.top_k;
+    pcall.workspace = state_->cpu_pf_ws;
+    pcall.use_softmax = true;
+    kernels::dense::router(pcall, cfg_.facts, cfg_.profile.precision.paths, ps);
+    state_->cpu_pf_xread.record(ps);
+    kernels::moe::handoff::prefetch(lw.moe.cache, state_->cpu_pf_idx, state_->cpu_pf_wts, x.rows,
+                                    shape.top_k, state_->cpu_channel.prefetch, ps);
+    kernels::moe::cache::fill(lw.moe.cache, k_cpu_fill_blocks, ps);
+    state_->cpu_pf_done.record(ps);
+    state_->cpu_pf_layer = layer_idx;
 }
 
 void Qwen4Runtime::trace_state(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> x, int layer,
