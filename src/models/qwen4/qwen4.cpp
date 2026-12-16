@@ -835,7 +835,7 @@ void Qwen4Runtime::allocate_state(int ctx_tokens) {
         state_->ple_active_slot = 0;
         state_->ple_row_bytes = weights_->ple_table.row_bytes();
         const int n_heads = weights_->ple_table.params().n_heads;
-        const int chunk_cap = std::max(k_max_decode_m, cfg_.profile.prefill_chunk_tokens);
+        const int chunk_cap = std::max(k_max_decode_m, requested_prefill_chunk());
         const std::size_t per_tok_bytes = static_cast<std::size_t>(n_heads) * state_->ple_row_bytes;
         std::size_t max_ring_bytes = k_max_ple_ring_bytes;
         if (!os::has_ram_headroom(max_ring_bytes * 2u, os::host_pin_headroom_bytes())) {
@@ -891,10 +891,7 @@ void Qwen4Runtime::allocate_scratch() {
     }
     state_->decode_scratch.resize(decode_bytes);
 
-    int cap = std::clamp(cfg_.profile.prefill_chunk_tokens, 1, k_max_prefill_chunk_tokens);
-    if (!cfg_.prefill_chunk_explicit && expert_stream_wanted()) {
-        cap = std::max(cap, k_stream_auto_chunk_tokens);
-    }
+    int cap = std::clamp(requested_prefill_chunk(), 1, k_max_prefill_chunk_tokens);
     if (state_->max_ctx > 0) cap = std::min(cap, state_->max_ctx);
     if (state_->has_ple && state_->ple_max_stage_tokens > 0) {
         cap = std::min(cap, state_->ple_max_stage_tokens);
@@ -1028,7 +1025,12 @@ void Qwen4Runtime::allocate_scratch() {
     }
     state_->prefill_scratch.resize(std::max(peak_prefill, std::size_t{4096}));
     populate_wide_commit_descs();
-    init_expert_stream();
+}
+
+int Qwen4Runtime::requested_prefill_chunk() const noexcept {
+    const int profile = cfg_.profile.prefill_chunk_tokens;
+    if (cfg_.prefill_chunk_explicit || !expert_stream_wanted()) return profile;
+    return std::max(profile, k_stream_auto_chunk_tokens);
 }
 
 bool Qwen4Runtime::expert_stream_wanted() const noexcept {
@@ -1041,10 +1043,26 @@ bool Qwen4Runtime::expert_stream_wanted() const noexcept {
 
 void Qwen4Runtime::init_expert_stream() {
     if (state_->expert_stream || !expert_stream_wanted()) return;
-    constexpr std::size_t k_default_ring_bytes = std::size_t{128} << 20;
+    constexpr std::size_t k_default_ring_bytes = std::size_t{512} << 20;
     constexpr int k_default_ring_groups = 4;
-    const std::size_t ring_bytes = cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes);
+    constexpr std::size_t k_min_ring_group_bytes = std::size_t{8} << 20;
+    const std::size_t want_bytes = cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes);
     const int groups = cfg_.prefill_ring_groups > 0 ? cfg_.prefill_ring_groups : k_default_ring_groups;
+    std::size_t free_bytes = 0;
+    std::size_t total_bytes = 0;
+    CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+    const std::size_t avail_bytes =
+        free_bytes > k_kv_grow_headroom_bytes ? free_bytes - k_kv_grow_headroom_bytes : 0;
+    const std::size_t step_bytes = static_cast<std::size_t>(groups) << 20;
+    const std::size_t ring_bytes = std::min(want_bytes, avail_bytes) / step_bytes * step_bytes;
+    if (ring_bytes < static_cast<std::size_t>(groups) * k_min_ring_group_bytes) {
+        log::info("qwen4: prefill expert stream off: not enough free VRAM for the ring");
+        perf::state().note("prefill_stream", "expert stream ring does not fit: serial staging");
+        return;
+    }
+    if (ring_bytes < want_bytes && cfg_.prefill_ring_bytes.has_value()) {
+        perf::state().note("prefill_stream", "expert stream ring shrunk to fit free VRAM");
+    }
     try {
         state_->expert_stream = nn::ExpertStream::create(ring_bytes, groups);
     } catch (const std::exception& e) {
@@ -1278,6 +1296,7 @@ void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
     allocate_state(fitted_ctx_tokens);
     allocate_scratch();
     init_pruned_unembed();
+    init_expert_stream();
     resize_mtp_drafter_ctx(drafter_, fitted_ctx_tokens);
     kernels::dense::q8_1_prewarm_scratch(stream_.get());
     cuda::sync_setup(stream_.get());

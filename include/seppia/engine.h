@@ -212,7 +212,7 @@ struct Options {
     std::optional<std::size_t> moe_host_bytes;
     std::optional<std::size_t> prefill_ring_bytes;
     int prefill_ring_groups = 0;
-    bool prefill_fused_combine = true;
+    bool prefill_fused_combine = false;
     gpu::Preset preset = gpu::Preset::auto_pick;
     gpu::Overrides overrides{};
     weights::LayerOverrides weight_overrides{};
