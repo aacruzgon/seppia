@@ -94,31 +94,6 @@ __device__ unsigned long long block_min_u64(unsigned long long key, unsigned lon
     return best;
 }
 
-__device__ __forceinline__ int entry_slot_of(int code) { return code >= 0 ? code : (code <= -2 ? -2 - code : -1); }
-
-__device__ bool token_uses_slot(const int* entry_slot, int tok, int top_k, int s) {
-    for (int k = 0; k < top_k; ++k) {
-        if (entry_slot_of(entry_slot[tok * top_k + k]) == s) return true;
-    }
-    return false;
-}
-
-__device__ int placeholder_slot(const cache::Table& t, const int* entry_slot, int tokens, int top_k, int tok,
-                                int live, uint32_t clock, int same_token_slot) {
-    if (tokens == 1) return same_token_slot;
-    for (int j = 0; j < tokens * top_k; ++j) {
-        const int s = entry_slot[j];
-        if (s >= 0 && j / top_k != tok && !token_uses_slot(entry_slot, tok, top_k, s)) return s;
-    }
-    for (int s = 1; s < live; ++s) {
-        if (t.slot_expert[s] >= 0 && t.slot_stamp[s] != clock) {
-            t.slot_stamp[s] = clock;
-            return s;
-        }
-    }
-    return same_token_slot;
-}
-
 __device__ __forceinline__ unsigned long long victim_key(const cache::Table& t, int tid, int live,
                                                          uint32_t clock) {
     if (tid <= 0 || tid >= live) return ~0ull;
@@ -138,7 +113,6 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     __shared__ unsigned long long warp_min[k_threads / 32];
     __shared__ int promote_expert;
     __shared__ int pull_slot[k_max_experts];
-    __shared__ int entry_slot[k_threads];
     const int tid = static_cast<int>(threadIdx.x);
     const int lane = tid & 31;
     const int warp = tid >> 5;
@@ -199,12 +173,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     }
     const bool pulled = tid < n && slot < 0 && pull_slot[top_idx[tid]] >= 0;
     if (pulled) slot = pull_slot[top_idx[tid]];
-    if (tid < n) entry_slot[tid] = pulled ? -2 - slot : slot;
-    __syncthreads();
     if (tid < n) {
-        const int placeholder = slot >= 0 ? slot
-                                          : placeholder_slot(t, entry_slot, tokens, top_k, tid / top_k, live,
-                                                             clock, sh.any_slot[tid / top_k]);
+        const int placeholder = tokens == 1 ? sh.any_slot[tid / top_k] : -1;
         gpu_idx[tid] = slot >= 0 ? slot : placeholder;
         gpu_wts[tid] = slot >= 0 ? top_wts[tid] : 0.0f;
         if (split_idx != nullptr) {
