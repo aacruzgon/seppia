@@ -1567,12 +1567,17 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                          cache.active() && tokens <= kernels::moe::handoff::k_max_tokens;
     const bool fused_s8tc = !is_prefill && !cpu_moe &&
                             kernels::moe::supports_fused_s8tc_decode(lw.moe.experts, tokens, shape);
+    const bool overlap_fills =
+        cpu_moe && state_->cpu_channel.gpu_fills > 0 && cfg_.cpu_expert_fill_overlap &&
+        kernels::moe::up_skips_negative_idx(lw.moe.experts, tokens, shape);
     nn::Tensor<float> gpu_wts{};
+    nn::Tensor<int32_t> split_idx{};
     if (!is_prefill) {
         top_idx = c.alloc<int32_t>(tokens, shape.top_k);
         slot_idx = cache.is_backed() ? c.alloc<int32_t>(tokens, shape.top_k) : top_idx;
         top_wts = c.alloc<float>(tokens, shape.top_k);
         gpu_wts = cpu_moe ? c.alloc<float>(tokens, shape.top_k) : top_wts;
+        if (overlap_fills) split_idx = c.alloc<int32_t>(2 * tokens, shape.top_k);
         if (!fused_s8tc) {
             up_act = c.alloc<__nv_bfloat16>(tokens * shape.top_k, shape.inter);
             moe_acc = c.alloc<float>(tokens, hidden);
@@ -1668,8 +1673,14 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 kernels::moe::handoff::publish(cache, layer, top_idx.data, top_wts.data,
                                                reinterpret_cast<const uint16_t*>(x.data), tokens,
                                                shape.top_k, slot_idx.data, gpu_wts.data,
-                                               state_->cpu_channel, c.stream);
-                if (state_->cpu_channel.gpu_fills > 0) {
+                                               split_idx.data, state_->cpu_channel, c.stream);
+                if (overlap_fills) {
+                    const cudaStream_t fill_stream = state_->cpu_fill_stream.get();
+                    state_->cpu_fill_fork.record(c.stream);
+                    state_->cpu_fill_fork.wait(fill_stream);
+                    kernels::moe::cache::fill(cache, cfg_.facts.sms, fill_stream);
+                    state_->cpu_fill_done.record(fill_stream);
+                } else if (state_->cpu_channel.gpu_fills > 0) {
                     kernels::moe::cache::fill(cache, cfg_.facts.sms, c.stream);
                 } else if (state_->cpu_channel.promote) {
                     state_->cpu_fill_fork.record(c.stream);
@@ -1709,8 +1720,14 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 kernels::moe::Workspace mws{state_->moe_scratch, state_->moe_scratch_bytes,
                                             state_->moe_counters, state_->moe_counter_bytes};
                 auto* act_u16 = reinterpret_cast<uint16_t*>(up_act.data);
-                kernels::moe::up(x_u16, tokens, exec_idx, lw.moe.experts, act_u16, mpol, c.stream,
-                                 shape, nullptr, &mws);
+                kernels::moe::up(x_u16, tokens, overlap_fills ? split_idx.data : exec_idx,
+                                 lw.moe.experts, act_u16, mpol, c.stream, shape, nullptr, &mws);
+                if (overlap_fills) {
+                    state_->cpu_fill_done.wait(c.stream);
+                    kernels::moe::up(x_u16, tokens,
+                                     split_idx.data + static_cast<std::size_t>(tokens) * shape.top_k,
+                                     lw.moe.experts, act_u16, mpol, c.stream, shape, nullptr, &mws);
+                }
 
                 kernels::moe::down(act_u16, tokens, exec_idx, gpu_wts.data, lw.moe.experts, nullptr,
                                    nullptr, moe_acc.data, nullptr, mws, mpol, c.stream, shape);

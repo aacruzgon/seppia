@@ -719,12 +719,21 @@ void up_runtime(const uint16_t* x_bf16, int m, const int32_t* idx, const Expert&
 
 }  // namespace
 
+inline constexpr int k_s8tc_up_max_top_k = 64;
+
+bool up_skips_negative_idx(const Expert& expert, int m, const Shape& shape) noexcept {
+    if (m < 1 || m > k_max_m) return false;
+    if (expert.w13_layout == ExpertLayout::s8tc_16x256) return shape.top_k <= k_s8tc_up_max_top_k;
+    return shape.tile_spec() == TileSpec::h2048_i512_e256 && shape.top_k == k_topk &&
+           !is_fast_expert_format(expert.w13_format) && is_kquant_fast_format(expert.w13_format);
+}
+
 void up(const uint16_t* x_bf16, int m, const int32_t* idx, const Expert& expert,
         uint16_t* out_bf16, const LaunchPolicy& policy, cudaStream_t stream,
         const Shape& shape, const float2* delta_gu, const Workspace* ws) {
     validate_up_args(x_bf16, m, idx, expert, out_bf16, shape);
     if (expert.w13_layout == ExpertLayout::s8tc_16x256) {
-        if (shape.top_k <= 64) {
+        if (shape.top_k <= k_s8tc_up_max_top_k) {
             detail::up_s8tc(x_bf16, m, idx, expert, out_bf16, policy, stream, shape, delta_gu, ws);
         } else {
             up_runtime(x_bf16, m, idx, expert, out_bf16, policy, shape, stream, delta_gu);

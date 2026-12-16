@@ -40,7 +40,7 @@ std::size_t miss_stamp_bytes(int layers, int experts) noexcept;
 
 void publish(const cache::Table& t, int layer, const int32_t* top_idx, const float* top_wts,
              const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
-             const Channel& ch, cudaStream_t stream);
+             int32_t* split_idx, const Channel& ch, cudaStream_t stream);
 
 void collect(const Channel& ch, int tokens, float* rows, std::size_t row_stride_elems,
              cudaStream_t stream);

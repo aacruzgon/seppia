@@ -371,6 +371,7 @@ struct State {
     cuda::OwnedStream cpu_fill_stream;
     cuda::Event cpu_fill_fork;
     cuda::Event cpu_fill_join;
+    cuda::Event cpu_fill_done;
     kernels::moe::handoff::Channel cpu_channel{};
     bool cpu_fill_pending = false;
     uint64_t cpu_errors_seen = 0;

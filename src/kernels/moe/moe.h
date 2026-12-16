@@ -279,6 +279,8 @@ void up(const uint16_t* x_bf16, int m, const int32_t* idx, const Expert& expert,
 
 bool supports_fused_s8tc_decode(const Expert& expert, int m, const Shape& shape) noexcept;
 
+bool up_skips_negative_idx(const Expert& expert, int m, const Shape& shape) noexcept;
+
 void up_down_s8tc(const uint16_t* x_bf16, int m, const int32_t* idx, const float* wts,
                   const Expert& expert, const float* conv_w, float* conv_state, float* out_f32,
                   float* conv_hist_f32, const uint8_t* tree_mask, const Workspace& ws,

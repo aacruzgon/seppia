@@ -434,9 +434,10 @@ void Qwen4Runtime::init_cpu_experts() {
     state_->cpu_miss_stamp = cuda::DeviceBuffer(
         kernels::moe::handoff::miss_stamp_bytes(model_.num_layers, model_.experts));
     state_->cpu_miss_stamp.zero_async(stream_.get());
-    state_->cpu_fill_stream = cuda::OwnedStream::create(false);
+    state_->cpu_fill_stream = cuda::OwnedStream::create(true);
     state_->cpu_fill_fork = cuda::Event::create();
     state_->cpu_fill_join = cuda::Event::create();
+    state_->cpu_fill_done = cuda::Event::create();
     cuda::sync_setup(stream_.get());
     state_->cpu_pool = std::make_unique<kernels::cpu::Pool>(
         kernels::cpu::PoolShape{model_.hidden, model_.inter_size, model_.experts}, std::move(layers),

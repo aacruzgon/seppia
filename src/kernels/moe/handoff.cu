@@ -107,7 +107,7 @@ __global__ void __launch_bounds__(k_threads)
 publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
                const float* __restrict__ top_wts, const uint16_t* __restrict__ x, int tokens,
                int top_k, int32_t* __restrict__ gpu_idx, float* __restrict__ gpu_wts,
-               std::byte* mailbox, uint32_t* ctl, uint32_t* __restrict__ miss_stamp, int hidden,
+               int32_t* __restrict__ split_idx, std::byte* mailbox, uint32_t* ctl, uint32_t* __restrict__ miss_stamp, int hidden,
                bool promote, int gpu_fills) {
     __shared__ PublishSmem sh;
     __shared__ unsigned long long warp_min[k_threads / 32];
@@ -171,10 +171,16 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         }
         __syncthreads();
     }
-    if (tid < n && slot < 0) slot = pull_slot[top_idx[tid]];
+    const bool pulled = tid < n && slot < 0 && pull_slot[top_idx[tid]] >= 0;
+    if (pulled) slot = pull_slot[top_idx[tid]];
     if (tid < n) {
-        gpu_idx[tid] = slot >= 0 ? slot : sh.any_slot[tid / top_k];
+        const int placeholder = sh.any_slot[tid / top_k];
+        gpu_idx[tid] = slot >= 0 ? slot : placeholder;
         gpu_wts[tid] = slot >= 0 ? top_wts[tid] : 0.0f;
+        if (split_idx != nullptr) {
+            split_idx[tid] = pulled ? -1 : (slot >= 0 ? slot : placeholder);
+            split_idx[n + tid] = pulled ? slot : -1;
+        }
     }
 
     const uint32_t mask = (tid < t.experts && pull_slot[tid] < 0) ? sh.mask[tid] : 0u;
@@ -319,7 +325,7 @@ std::size_t miss_stamp_bytes(int layers, int experts) noexcept {
 
 void publish(const cache::Table& t, int layer, const int32_t* top_idx, const float* top_wts,
              const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
-             const Channel& ch, cudaStream_t stream) {
+             int32_t* split_idx, const Channel& ch, cudaStream_t stream) {
     SEPPIA_CHECK(ch.active() && t.expert_slot != nullptr && t.experts <= k_max_experts &&
                      t.slots <= k_threads,
                  "moe::handoff::publish: inactive channel or table");
@@ -328,7 +334,7 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
                      ch.gpu_fills <= k_max_gpu_fills,
                  "moe::handoff::publish: unsupported shape");
     publish_kernel<<<1, k_threads, 0, stream>>>(t, layer, top_idx, top_wts, x_bf16, tokens, top_k,
-                                                gpu_idx, gpu_wts, ch.mailbox, ch.ctl, ch.miss_stamp,
+                                                gpu_idx, gpu_wts, split_idx, ch.mailbox, ch.ctl, ch.miss_stamp,
                                                 ch.hidden, ch.promote, ch.gpu_fills);
     CUDA_CHECK(cudaGetLastError());
 }

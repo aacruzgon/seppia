@@ -79,6 +79,7 @@ models::RuntimeConfig make_runtime_config(const ResolvedOptions& resolved, const
     cfg.moe_host_bytes = resolved.options.moe_host_bytes;
     cfg.cpu_expert_cores = resolved.options.cpu_expert_cores;
     cfg.cpu_expert_gpu_fills = resolved.options.cpu_expert_gpu_fills;
+    cfg.cpu_expert_fill_overlap = resolved.options.cpu_expert_fill_overlap;
     cfg.prefill_ring_bytes = resolved.options.prefill_ring_bytes;
     cfg.prefill_ring_groups = resolved.options.prefill_ring_groups;
     cfg.prefill_fused_combine = resolved.options.prefill_fused_combine;
