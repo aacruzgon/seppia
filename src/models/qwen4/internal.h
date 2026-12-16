@@ -21,6 +21,7 @@
 #include "models/qwen4/vision.h"
 #include "nn/ctx.h"
 #include "nn/embedding.h"
+#include "nn/expert_stream.h"
 #include "nn/head.h"
 #include "nn/linear.h"
 #include "seppia/draft.h"
@@ -167,6 +168,7 @@ struct MoeWeights {
     const __nv_bfloat16* router_w = nullptr;
     weights::Expert experts{};
     kernels::moe::cache::Table cache{};
+    nn::ExpertSource source{};
     weights::Dense shared_gate{};
     weights::Dense shared_up{};
     weights::Dense shared_down{};
@@ -359,6 +361,15 @@ struct State {
     cuda::Arena prefill_scratch;
     int prefill_chunk_cap = 0;
 
+    nn::ExpertStream expert_stream;
+    cuda::DeviceBuffer xs_dev_lists;
+    std::vector<int32_t> xs_host_lists;
+    std::vector<int32_t> xs_upload;
+    std::vector<int32_t> xs_slot_read;
+    std::vector<nn::ExpertStreamView> xs_views;
+    int xs_slots_seen = -1;
+    bool xs_armed = false;
+
     cuda::OwnedStream aux_stream;
     cuda::Event fork_event;
     cuda::Event join_event;
@@ -534,6 +545,8 @@ class Qwen4Runtime final : public ModelRuntime {
     bool can_use_pruned_unembed() const noexcept;
     void init_pruned_unembed();
     void ensure_kv_capacity(int needed_tokens);
+    void init_expert_stream();
+    void refresh_expert_stream();
     void set_kv_mapped_tokens(int target_tokens);
     void grow_kv_mapped(int target_tokens);
     void shrink_kv_mapped(int target_tokens);

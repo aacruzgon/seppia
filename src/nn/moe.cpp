@@ -1,11 +1,13 @@
 #include "nn/moe.h"
 
+#include "core/check.h"
 #include "core/math.h"
 #include "core/perf.h"
 #include "kernels/dense/dense.h"
 #include "nn/nn_internal.h"
 
 #include <algorithm>
+#include <span>
 #include <stdexcept>
 
 namespace seppia::nn {
@@ -63,6 +65,8 @@ struct MissContext {
     int max_tiles = 0;
     int max_misses = 0;
     bool active = false;
+    const ExpertStreamView* xs = nullptr;
+    bool has_hits = true;
 };
 
 enum class PrefillGemmKind : std::uint8_t { nvfp4, fp8, q8, int8, bf16 };
@@ -110,7 +114,8 @@ void run_prefill_stage(Ctx& c, const weights::Expert& experts, weights::ExpertFo
     }
 
     auto tmp = c.scope();
-    const bool reserve_stage = (miss != nullptr && miss->cache != nullptr);
+    const bool streaming = (miss != nullptr && miss->xs != nullptr);
+    const bool reserve_stage = (miss != nullptr && miss->cache != nullptr && !streaming);
     const int stage_slots =
         reserve_stage
             ? (c.is_measuring() ? std::min(k_prefill_stage_slots, shape.experts)
@@ -119,8 +124,8 @@ void run_prefill_stage(Ctx& c, const weights::Expert& experts, weights::ExpertFo
     StageBinding stage{};
     kernels::moe::RouteWork batch_work = work;
     std::int32_t* batch_count = nullptr;
-    if (reserve_stage) {
-        stage = bind_stage(c, experts, *miss->cache, is_gate_up, stage_slots);
+    if (reserve_stage || streaming) {
+        if (reserve_stage) stage = bind_stage(c, experts, *miss->cache, is_gate_up, stage_slots);
         const std::size_t tile_ws_bytes =
             static_cast<std::size_t>(miss->max_tiles) * sizeof(kernels::moe::TileDesc) +
             2 * sizeof(std::int32_t);
@@ -133,6 +138,29 @@ void run_prefill_stage(Ctx& c, const weights::Expert& experts, weights::ExpertFo
     }
 
     auto dispatch = [&](auto&& launch_fn) {
+        if (streaming) {
+            if (miss->has_hits) launch_fn(experts, work);
+            const ExpertStreamView& xs = *miss->xs;
+            const std::span<const std::int32_t> list = xs.host_experts;
+            const int total = static_cast<int>(list.size());
+            const int cap = xs.stream->capacity(*xs.source, experts, is_gate_up);
+            SEPPIA_CHECK(total == 0 || cap > 0, "MoE::prefill: expert stream group too small");
+            for (int start = 0; start < total; start += cap) {
+                const int cnt = std::min(cap, total - start);
+                const ExpertStreamBatch b =
+                    xs.stream->begin(*xs.source, experts, is_gate_up,
+                                     list.subspan(static_cast<std::size_t>(start),
+                                                  static_cast<std::size_t>(cnt)),
+                                     c.stream);
+                kernels::moe::cache::select_batch(
+                    shape.experts, miss->miss_work->tiles, miss->miss_work->tiles_n,
+                    xs.dev_experts, xs.dev_count, start, cap, batch_work.tiles,
+                    batch_work.tiles_n, batch_count, c.stream);
+                launch_fn(b.experts, batch_work);
+                xs.stream->end(b, c.stream);
+            }
+            return;
+        }
         launch_fn(experts, work);
         if (miss == nullptr || !miss->active || miss->max_misses <= 0) return;
         const int batches = math::ceil_div(miss->max_misses, stage_slots);
@@ -294,7 +322,8 @@ void MoE::decode(Ctx& c, Tensor<const __nv_bfloat16> x, const std::int32_t* idx,
 
 void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_logits,
                   Tensor<__nv_bfloat16> out, const kernels::moe::Workspace& ws,
-                  const kernels::moe::cache::Table* cache, bool softmax_topk) const {
+                  const kernels::moe::cache::Table* cache, bool softmax_topk,
+                  const ExpertStreamView* xs) const {
     if (x.cols != shape.hidden || out.rows != x.rows || out.cols != shape.hidden) {
         throw std::invalid_argument("MoE::prefill: shape mismatch");
     }
@@ -361,12 +390,22 @@ void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_log
             kernels::moe::exl3_wgemm_down_v2(experts, act_u16, tokens, work, down_u16, c.stream);
         }
     } else {
+        const bool streaming = xs != nullptr && !c.is_measuring() && xs->active() &&
+                               (xs->host_only ? cache == nullptr : use_cache);
+        const bool host_only_stream = streaming && xs->host_only;
         const bool reserve_split = (cache != nullptr && cache->is_backed());
         kernels::moe::RouteWork hit_work = work;
         kernels::moe::RouteWork miss_work = work;
         MissContext miss_ctx{};
         auto split_scope = c.scope();
-        if (reserve_split) {
+        if (host_only_stream) {
+            miss_ctx.miss_work = &miss_work;
+            miss_ctx.max_tiles = kernels::moe::tiles_capacity(tokens, shape);
+            miss_ctx.active = true;
+            miss_ctx.xs = xs;
+            miss_ctx.has_hits = false;
+        } else if (reserve_split) {
+            miss_ctx.xs = streaming ? xs : nullptr;
             const int max_tiles = kernels::moe::tiles_capacity(tokens, shape);
             const std::size_t one_bytes =
                 math::align_up(static_cast<std::size_t>(max_tiles) *
@@ -397,7 +436,7 @@ void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_log
                                                  miss_exp_n, c.stream);
             }
         }
-        const MissContext* miss_ptr = reserve_split ? &miss_ctx : nullptr;
+        const MissContext* miss_ptr = (reserve_split || host_only_stream) ? &miss_ctx : nullptr;
         const kernels::moe::LaunchPolicy pol = moe_policy(f, p);
         {
             auto up_lora_scope = c.scope();

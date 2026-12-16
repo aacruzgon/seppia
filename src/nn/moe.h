@@ -4,6 +4,7 @@
 #include "kernels/moe/cache.h"
 #include "kernels/moe/moe.h"
 #include "nn/ctx.h"
+#include "nn/expert_stream.h"
 #include "nn/tensor.h"
 #include "seppia/gpu_facts.h"
 #include "seppia/model_config.h"
@@ -66,14 +67,15 @@ struct MoE {
     void prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_logits,
                  Tensor<__nv_bfloat16> out, const kernels::moe::Workspace& ws = {},
                  const kernels::moe::cache::Table* cache = nullptr,
-                 bool softmax_topk = false) const;
+                 bool softmax_topk = false, const ExpertStreamView* xs = nullptr) const;
 
     Tensor<__nv_bfloat16> prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_logits,
                                   const kernels::moe::Workspace& ws = {},
                                   const kernels::moe::cache::Table* cache = nullptr,
-                                  bool softmax_topk = false) const {
+                                  bool softmax_topk = false,
+                                  const ExpertStreamView* xs = nullptr) const {
         auto out = c.alloc<__nv_bfloat16>(x.rows, x.cols);
-        prefill(c, x, router_logits, out, ws, cache, softmax_topk);
+        prefill(c, x, router_logits, out, ws, cache, softmax_topk, xs);
         return out;
     }
 };

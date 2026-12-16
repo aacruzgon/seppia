@@ -294,6 +294,13 @@ Options options_from_env(Options base) {
     if (const std::string v = env::str("SEPPIA_MOE_HOST_MB"); !v.empty()) {
         base.moe_host_bytes = parse_moe_host("SEPPIA_MOE_HOST_MB", v);
     }
+    if (const std::string v = env::str("SEPPIA_PREFILL_RING_MB"); !v.empty()) {
+        base.prefill_ring_bytes =
+            parse_auto_off_mib_bytes("SEPPIA_PREFILL_RING_MB", v, "empty prefill ring size");
+    }
+    if (const std::string v = env::str("SEPPIA_PREFILL_RING_GROUPS"); !v.empty()) {
+        base.prefill_ring_groups = parse::number<int>("SEPPIA_PREFILL_RING_GROUPS", v, v);
+    }
     if (const std::string v = env::str("SEPPIA_LAYER_POLICY"); !v.empty()) {
         auto saved_dir = base.weight_overrides.quant_override_dir;
         base.weight_overrides = weights::parse_overrides(v);

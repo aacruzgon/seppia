@@ -20,6 +20,7 @@
 #include <cstring>
 #include <memory>
 #include <stdexcept>
+#include <string>
 #include <utility>
 
 namespace seppia::models::qwen4 {
@@ -1002,6 +1003,80 @@ void Qwen4Runtime::allocate_scratch() {
     }
     state_->prefill_scratch.resize(std::max(peak_prefill, std::size_t{4096}));
     populate_wide_commit_descs();
+    init_expert_stream();
+}
+
+void Qwen4Runtime::init_expert_stream() {
+    if (state_->expert_stream) return;
+    bool any = false;
+    for (const LayerWeights& lw : weights_->layers) any = any || lw.moe.source.valid();
+    if (!any) return;
+    constexpr std::size_t k_default_ring_bytes = std::size_t{128} << 20;
+    constexpr int k_default_ring_groups = 4;
+    const std::size_t ring_bytes = cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes);
+    if (ring_bytes == 0) return;
+    const int groups = cfg_.prefill_ring_groups > 0 ? cfg_.prefill_ring_groups : k_default_ring_groups;
+    try {
+        state_->expert_stream = nn::ExpertStream::create(ring_bytes, groups);
+    } catch (const std::exception& e) {
+        log::info(std::string("qwen4: prefill expert stream off: ") + e.what());
+        perf::state().note("prefill_stream", "expert stream ring unavailable: serial staging");
+        return;
+    }
+    const int experts = model_.experts;
+    const std::size_t lists = weights_->layers.size() * static_cast<std::size_t>(experts + 1);
+    state_->xs_dev_lists = cuda::DeviceBuffer(lists * sizeof(int32_t));
+    state_->xs_host_lists.assign(lists, 0);
+    state_->xs_upload.assign(lists, 0);
+    state_->xs_slot_read.assign(weights_->layers.size() * static_cast<std::size_t>(experts), -1);
+    state_->xs_views.assign(weights_->layers.size(), nn::ExpertStreamView{});
+    state_->xs_slots_seen = -1;
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "qwen4: prefill expert stream %.0f MiB ring x %d groups",
+                  static_cast<double>(state_->expert_stream.ring_bytes()) / k_mib_bytes, groups);
+    log::info(msg);
+}
+
+void Qwen4Runtime::refresh_expert_stream() {
+    if (!state_->expert_stream) return;
+    const int experts = model_.experts;
+    const auto e = static_cast<std::size_t>(experts);
+    Stream stream = stream_.get();
+    for (std::size_t l = 0; l < weights_->layers.size(); ++l) {
+        const LayerWeights& lw = weights_->layers[l];
+        if (lw.moe.source.valid() && lw.moe.cache.is_backed()) {
+            CUDA_CHECK(cudaMemcpyAsync(state_->xs_slot_read.data() + l * e, lw.moe.cache.expert_slot,
+                                       e * sizeof(int32_t), cudaMemcpyDeviceToHost, stream));
+        }
+    }
+    cuda::sync_download(stream);
+    auto* dev = static_cast<int32_t*>(state_->xs_dev_lists.data());
+    for (std::size_t l = 0; l < weights_->layers.size(); ++l) {
+        const LayerWeights& lw = weights_->layers[l];
+        nn::ExpertStreamView& v = state_->xs_views[l];
+        v = nn::ExpertStreamView{};
+        if (!lw.moe.source.valid()) continue;
+        const bool host_only = !lw.moe.cache.is_backed();
+        int32_t* host = state_->xs_host_lists.data() + l * (e + 1);
+        int n = 0;
+        for (int x = 0; x < experts; ++x) {
+            if (host_only || state_->xs_slot_read[l * e + static_cast<std::size_t>(x)] < 0) {
+                host[n++] = x;
+            }
+        }
+        host[e] = n;
+        std::copy(host, host + e + 1, state_->xs_upload.data() + l * (e + 1));
+        v.stream = &state_->expert_stream;
+        v.source = &lw.moe.source;
+        v.host_experts = std::span<const int32_t>(host, static_cast<std::size_t>(n));
+        v.dev_experts = dev + l * (e + 1);
+        v.dev_count = dev + l * (e + 1) + e;
+        v.host_only = host_only;
+    }
+    CUDA_CHECK(cudaMemcpyAsync(dev, state_->xs_upload.data(),
+                               state_->xs_upload.size() * sizeof(int32_t), cudaMemcpyHostToDevice,
+                               stream));
+    state_->xs_slots_seen = weights_->moe_cache_live_slots;
 }
 
 void Qwen4Runtime::populate_wide_commit_descs() {

@@ -210,6 +210,8 @@ struct Options {
     bool kv_grow = true;
     std::size_t vram_budget_bytes = 0;
     std::optional<std::size_t> moe_host_bytes;
+    std::optional<std::size_t> prefill_ring_bytes;
+    int prefill_ring_groups = 0;
     gpu::Preset preset = gpu::Preset::auto_pick;
     gpu::Overrides overrides{};
     weights::LayerOverrides weight_overrides{};

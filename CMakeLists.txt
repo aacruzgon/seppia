@@ -424,6 +424,7 @@ if(SEPPIA_ENABLE_CUDA)
   seppia_static_library(seppia_nn
     src/nn/attn.cpp
     src/nn/embedding.cpp
+    src/nn/expert_stream.cpp
     src/nn/head.cpp
     src/nn/linear.cpp
     src/nn/mlp.cpp

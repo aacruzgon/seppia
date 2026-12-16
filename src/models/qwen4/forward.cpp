@@ -1715,7 +1715,12 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
     auto moe_bf16 = c.alloc<__nv_bfloat16>(tokens, hidden);
     const nn::MoE moe{lw.moe.experts, lw.moe.router_w, nullptr, &cfg_.facts,
                       &cfg_.profile.precision.paths, shape};
-    moe.prefill(c, x, nullptr, moe_bf16, {}, cache.is_backed() ? &cache : nullptr, true);
+    const nn::ExpertStreamView* xs =
+        (state_->xs_armed && lw.idx >= 0 &&
+         static_cast<std::size_t>(lw.idx) < state_->xs_views.size())
+            ? &state_->xs_views[static_cast<std::size_t>(lw.idx)]
+            : nullptr;
+    moe.prefill(c, x, nullptr, moe_bf16, {}, cache.is_backed() ? &cache : nullptr, true, xs);
 
     if (!c.is_measuring()) {
         kernels_q4::hc_post_combine(hc_state.data, nullptr, moe_bf16.data, shared_out.data,
@@ -2565,6 +2570,16 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
     int prefetched_slot = -1;
     int prefetched_done = -1;
 
+    constexpr int k_expert_stream_min_tokens = 128;
+    struct StreamArmGuard {
+        State* st = nullptr;
+        ~StreamArmGuard() noexcept {
+            if (st != nullptr) st->xs_armed = false;
+        }
+    } xs_guard{state_.get()};
+    const bool use_stream = static_cast<bool>(state_->expert_stream);
+    if (use_stream) refresh_expert_stream();
+
     int done = 0;
     log::progress("prefill", "done=0 total=" + std::to_string(total));
     while (done < total) {
@@ -2578,6 +2593,10 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         const int n = std::min(chunk_cap, total - done);
         const int pos0 = req.start_pos + done;
         ensure_kv_capacity(pos0 + n);
+        if (use_stream && state_->xs_slots_seen != weights_->moe_cache_live_slots) {
+            refresh_expert_stream();
+        }
+        state_->xs_armed = use_stream && n >= k_expert_stream_min_tokens;
         const std::span<const int32_t> chunk_toks =
             req.tokens.subspan(static_cast<std::size_t>(done), static_cast<std::size_t>(n));
         const std::span<const int32_t> safe_toks =

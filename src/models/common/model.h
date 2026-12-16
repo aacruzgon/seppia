@@ -74,6 +74,8 @@ struct RuntimeConfig {
     bool enable_spec = false;
     std::size_t vram_budget_bytes = 0;
     std::optional<std::size_t> moe_host_bytes;
+    std::optional<std::size_t> prefill_ring_bytes;
+    int prefill_ring_groups = 0;
 };
 
 struct PrefillRequest {

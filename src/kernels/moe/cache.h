@@ -64,6 +64,9 @@ void stage_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
                  const int32_t* miss_experts, const int32_t* miss_exp_n, int start, int cap,
                  TileDesc* out_tiles, int32_t* out_n, int32_t* batch_count,
                  const StagePlanes& stage, int sms, cudaStream_t stream);
+void select_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
+                  const int32_t* miss_experts, const int32_t* miss_exp_n, int start, int cap,
+                  TileDesc* out_tiles, int32_t* out_n, int32_t* batch_count, cudaStream_t stream);
 void fill(const Table& t, int sms, cudaStream_t stream);
 
 }  // namespace seppia::kernels::moe::cache
