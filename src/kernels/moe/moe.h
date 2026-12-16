@@ -90,7 +90,11 @@ struct RouteWork {
     int max_tiles = 0;
     int tile_rows = 0;
     Shape shape{};
+    const float* combine_wts = nullptr;
+    unsigned long long* combine_acc = nullptr;
 };
+
+inline constexpr float k_combine_fixed_scale = 4294967296.0f;
 
 struct LoraProj {
     const uint16_t* a = nullptr;
@@ -377,6 +381,12 @@ void wgemm_down_q8(const Expert& expert, const int8_t* act_i8, const float* act_
 
 void combine(const uint16_t* down_bf16, const float* wts, int tokens, uint16_t* out_bf16,
              cudaStream_t stream, const Shape& shape = {});
+
+bool wgemm_q6k_bf16_selected(ExpertFormat format, ExpertLayout layout, bool is_up,
+                             const Shape& shape) noexcept;
+
+void combine_fixed(const unsigned long long* acc, int tokens, uint16_t* out_bf16,
+                   cudaStream_t stream, const Shape& shape = {});
 
 void lora_gate_up_decode(const uint16_t* x_bf16, int m, const int32_t* idx, const ExpertLora& lora,
                          float2* delta_gu, float* z_buf, const Shape& shape, cudaStream_t stream);

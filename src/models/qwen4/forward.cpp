@@ -1713,8 +1713,9 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
     run_shared();
 
     auto moe_bf16 = c.alloc<__nv_bfloat16>(tokens, hidden);
-    const nn::MoE moe{lw.moe.experts, lw.moe.router_w, nullptr, &cfg_.facts,
-                      &cfg_.profile.precision.paths, shape};
+    nn::MoE moe{lw.moe.experts, lw.moe.router_w, nullptr, &cfg_.facts,
+                &cfg_.profile.precision.paths, shape};
+    moe.fuse_down_combine = cfg_.prefill_fused_combine;
     const nn::ExpertStreamView* xs =
         (state_->xs_armed && lw.idx >= 0 &&
          static_cast<std::size_t>(lw.idx) < state_->xs_views.size())

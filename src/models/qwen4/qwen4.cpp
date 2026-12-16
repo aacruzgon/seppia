@@ -31,6 +31,8 @@ constexpr std::size_t k_max_ple_ring_bytes = std::size_t{32} << 20;
 constexpr std::size_t k_kv_grow_headroom_bytes = std::size_t{256} << 20;
 constexpr std::size_t k_prefill_vram_headroom_bytes = std::size_t{512} << 20;
 constexpr int k_min_vram_clamped_chunk = 2048;
+constexpr int k_clamp_grid_tokens = 512;
+constexpr int k_stream_auto_chunk_tokens = 8192;
 constexpr int k_max_prefill_chunk_tokens = 16384;
 constexpr double k_mib_bytes = 1048576.0;
 
@@ -890,6 +892,9 @@ void Qwen4Runtime::allocate_scratch() {
     state_->decode_scratch.resize(decode_bytes);
 
     int cap = std::clamp(cfg_.profile.prefill_chunk_tokens, 1, k_max_prefill_chunk_tokens);
+    if (!cfg_.prefill_chunk_explicit && expert_stream_wanted()) {
+        cap = std::max(cap, k_stream_auto_chunk_tokens);
+    }
     if (state_->max_ctx > 0) cap = std::min(cap, state_->max_ctx);
     if (state_->has_ple && state_->ple_max_stage_tokens > 0) {
         cap = std::min(cap, state_->ple_max_stage_tokens);
@@ -976,19 +981,39 @@ void Qwen4Runtime::allocate_scratch() {
         const std::size_t budget_bytes =
             avail_bytes > reserve_bytes ? (avail_bytes - reserve_bytes) : 0;
         const int req_cap = cap;
-        while (cap > k_min_vram_clamped_chunk && peak_prefill > budget_bytes) {
-            cap = std::max(k_min_vram_clamped_chunk, cap / 2);
+        if (peak_prefill > budget_bytes) {
+            int lo = k_min_vram_clamped_chunk;
+            int hi = cap;
+            while (hi - lo > k_clamp_grid_tokens) {
+                const int mid =
+                    lo + ((hi - lo) / 2) / k_clamp_grid_tokens * k_clamp_grid_tokens;
+                if (mid <= lo) break;
+                if (measure_prefill(mid) <= budget_bytes) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            cap = lo;
             peak_prefill = measure_prefill(cap);
         }
         if (cap < req_cap) {
-            char msg[160];
+            char msg[224];
             std::snprintf(msg, sizeof(msg),
-                          "qwen4: clamped prefill_chunk %d -> %d to fit VRAM (scratch %.0f MiB)",
-                          req_cap, cap, static_cast<double>(peak_prefill) / k_mib_bytes);
+                          "qwen4: clamped prefill_chunk %d -> %d to fit VRAM (scratch %.0f MiB, "
+                          "budget %.0f MiB)",
+                          req_cap, cap, static_cast<double>(peak_prefill) / k_mib_bytes,
+                          static_cast<double>(budget_bytes) / k_mib_bytes);
             log::info(msg);
         }
     }
     state_->prefill_chunk_cap = cap;
+    if (cap != cfg_.profile.prefill_chunk_tokens) {
+        char msg[160];
+        std::snprintf(msg, sizeof(msg), "qwen4: prefill chunk %d tokens (scratch %.0f MiB)", cap,
+                      static_cast<double>(peak_prefill) / k_mib_bytes);
+        log::info(msg);
+    }
     const int chunk_cap = cap;
     for (int tail_m : {255, 128, 127, 63, 17, 16}) {
         if (tail_m > 0 && tail_m < chunk_cap) {
@@ -1006,15 +1031,19 @@ void Qwen4Runtime::allocate_scratch() {
     init_expert_stream();
 }
 
+bool Qwen4Runtime::expert_stream_wanted() const noexcept {
+    if (cfg_.prefill_ring_bytes.has_value() && *cfg_.prefill_ring_bytes == 0) return false;
+    for (const LayerWeights& lw : weights_->layers) {
+        if (lw.moe.source.valid()) return true;
+    }
+    return false;
+}
+
 void Qwen4Runtime::init_expert_stream() {
-    if (state_->expert_stream) return;
-    bool any = false;
-    for (const LayerWeights& lw : weights_->layers) any = any || lw.moe.source.valid();
-    if (!any) return;
+    if (state_->expert_stream || !expert_stream_wanted()) return;
     constexpr std::size_t k_default_ring_bytes = std::size_t{128} << 20;
     constexpr int k_default_ring_groups = 4;
     const std::size_t ring_bytes = cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes);
-    if (ring_bytes == 0) return;
     const int groups = cfg_.prefill_ring_groups > 0 ? cfg_.prefill_ring_groups : k_default_ring_groups;
     try {
         state_->expert_stream = nn::ExpertStream::create(ring_bytes, groups);

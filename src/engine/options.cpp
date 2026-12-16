@@ -298,6 +298,9 @@ Options options_from_env(Options base) {
         base.prefill_ring_bytes =
             parse_auto_off_mib_bytes("SEPPIA_PREFILL_RING_MB", v, "empty prefill ring size");
     }
+    if (!env::str("SEPPIA_PREFILL_FUSED_COMBINE").empty()) {
+        base.prefill_fused_combine = parse_env_bool("SEPPIA_PREFILL_FUSED_COMBINE");
+    }
     if (const std::string v = env::str("SEPPIA_PREFILL_RING_GROUPS"); !v.empty()) {
         base.prefill_ring_groups = parse::number<int>("SEPPIA_PREFILL_RING_GROUPS", v, v);
     }

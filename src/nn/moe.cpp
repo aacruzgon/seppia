@@ -93,6 +93,16 @@ PrefillGemmKind pick_prefill_gemm(weights::ExpertFormat fmt, weights::GateUpLayo
     return PrefillGemmKind::bf16;
 }
 
+bool down_fuses_combine(const weights::Expert& ex, int tokens,
+                        const kernels::moe::LaunchPolicy& policy,
+                        const kernels::moe::Shape& shape) noexcept {
+    const PrefillGemmKind kind = pick_prefill_gemm(ex.w2_format, weights::GateUpLayout::interleaved,
+                                                   false, tokens, policy, shape, false);
+    if (kind == PrefillGemmKind::q8) return true;
+    return kind == PrefillGemmKind::bf16 &&
+           kernels::moe::wgemm_q6k_bf16_selected(ex.w2_format, ex.w2_layout, false, shape);
+}
+
 void run_prefill_stage(Ctx& c, const weights::Expert& experts, weights::ExpertFormat fmt,
                        weights::GateUpLayout layout, bool is_gate_up, const std::uint16_t* in_bf16,
                        int q_rows, int q_cols, int tokens, const kernels::moe::RouteWork& work,
@@ -336,11 +346,26 @@ void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_log
     const gpu::Paths& p = detail::resolve_paths(paths);
     const int tokens = x.rows;
 
+    const bool use_cache = (cache != nullptr && cache->active());
+    const bool has_lora_up = (lora != nullptr && lora->has_up());
+    const bool has_lora_down = (lora != nullptr && lora->has_down());
+    const bool use_exl3_v2 =
+        !use_cache && !has_lora_up && kernels::moe::exl3_prefill_v2_supported(experts, shape);
+    const kernels::moe::LaunchPolicy pol = moe_policy(f, p);
+    const bool fused_combine = fuse_down_combine && !use_exl3_v2 &&
+                               down_fuses_combine(experts, tokens, pol, shape);
+
     auto tmp = c.scope();
     auto idx = c.alloc<std::int32_t>(tokens, shape.top_k);
     auto wts = c.alloc<float>(tokens, shape.top_k);
     auto act = c.alloc<__nv_bfloat16>(tokens * shape.top_k, shape.inter);
-    auto down_buf = c.alloc<__nv_bfloat16>(tokens * shape.top_k, shape.hidden);
+    Tensor<__nv_bfloat16> down_buf{};
+    Tensor<unsigned long long> combine_acc{};
+    if (fused_combine) {
+        combine_acc = c.alloc<unsigned long long>(tokens, shape.hidden);
+    } else {
+        down_buf = c.alloc<__nv_bfloat16>(tokens * shape.top_k, shape.hidden);
+    }
 
     kernels::moe::Workspace route_ws = ws;
     if (route_ws.scratch == nullptr) {
@@ -373,13 +398,15 @@ void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_log
 
     const auto* x_u16 = reinterpret_cast<const std::uint16_t*>(x.data);
     auto* act_u16 = reinterpret_cast<std::uint16_t*>(act.data);
-    auto* down_u16 = reinterpret_cast<std::uint16_t*>(down_buf.data);
-
-    const bool use_cache = (cache != nullptr && cache->active());
-    const bool has_lora_up = (lora != nullptr && lora->has_up());
-    const bool has_lora_down = (lora != nullptr && lora->has_down());
-    const bool use_exl3_v2 =
-        !use_cache && !has_lora_up && kernels::moe::exl3_prefill_v2_supported(experts, shape);
+    auto* out_u16 = reinterpret_cast<std::uint16_t*>(out.data);
+    auto* down_u16 =
+        fused_combine ? out_u16 : reinterpret_cast<std::uint16_t*>(down_buf.data);
+    if (fused_combine && !c.is_measuring()) {
+        CUDA_CHECK(cudaMemsetAsync(combine_acc.data, 0,
+                                   static_cast<std::size_t>(tokens) * shape.hidden *
+                                       sizeof(unsigned long long),
+                                   c.stream));
+    }
     if (use_exl3_v2) {
         auto xh_buf = c.alloc<std::uint16_t>(tokens, shape.hidden);
         if (!c.is_measuring()) {
@@ -437,7 +464,6 @@ void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_log
             }
         }
         const MissContext* miss_ptr = (reserve_split || host_only_stream) ? &miss_ctx : nullptr;
-        const kernels::moe::LaunchPolicy pol = moe_policy(f, p);
         {
             auto up_lora_scope = c.scope();
             Tensor<float2> delta_gu{};
@@ -454,14 +480,22 @@ void MoE::prefill(Ctx& c, Tensor<const __nv_bfloat16> x, const float* router_log
                               shape.hidden, tokens, hit_work, miss_ptr, act_u16, pol, shape,
                               has_lora_up, dgu);
         }
+        kernels::moe::RouteWork down_work = hit_work;
+        if (fused_combine) {
+            down_work.combine_wts = wts.data;
+            down_work.combine_acc = combine_acc.data;
+        }
         run_prefill_stage(c, experts, experts.w2_format, weights::GateUpLayout::interleaved, false,
-                          act_u16, tokens * shape.top_k, shape.inter, tokens, hit_work, miss_ptr,
+                          act_u16, tokens * shape.top_k, shape.inter, tokens, down_work, miss_ptr,
                           down_u16, pol, shape);
     }
 
-    auto* out_u16 = reinterpret_cast<std::uint16_t*>(out.data);
     if (!c.is_measuring()) {
-        kernels::moe::combine(down_u16, wts.data, tokens, out_u16, c.stream, shape);
+        if (fused_combine) {
+            kernels::moe::combine_fixed(combine_acc.data, tokens, out_u16, c.stream, shape);
+        } else {
+            kernels::moe::combine(down_u16, wts.data, tokens, out_u16, c.stream, shape);
+        }
     }
     if (has_lora_down) {
         auto down_lora_scope = c.scope();
