@@ -567,6 +567,7 @@ class Qwen4Runtime final : public ModelRuntime {
     void ensure_kv_capacity(int needed_tokens);
     bool expert_stream_wanted() const noexcept;
     int requested_prefill_chunk() const noexcept;
+    std::size_t prefill_ring_target_bytes() const noexcept;
     void init_expert_stream();
     void refresh_expert_stream();
     void set_kv_mapped_tokens(int target_tokens);
