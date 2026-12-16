@@ -150,25 +150,46 @@ void dot_q6k(const std::byte* row, int blocks, const BlockQ8K* const* act, float
     for (int t = 0; t < NT; ++t) out[t] = hsum_ps(acc[t]);
 }
 
+constexpr int k_max_tile_blocks = 16;
+
 template <int NT>
 void dot_tile_q4k(const std::byte* strip, int blocks, const BlockQ8K* const* act, float* out) noexcept {
-    const __m128i m4 = _mm_set1_epi8(0x0F);
+    const __m256i m4 = _mm256_set1_epi8(0x0F);
     const __m256i order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
-    for (int p = 0; p < k_tile_rows / 2; ++p) {
-        __m256 acc[2][NT];
-        for (int r = 0; r < 2; ++r) {
-            for (int t = 0; t < NT; ++t) acc[r][t] = _mm256_setzero_ps();
-        }
+    alignas(32) int8_t lane_act[NT][k_max_tile_blocks][4][2][32];
+    for (int t = 0; t < NT; ++t) {
         for (int i = 0; i < blocks; ++i) {
-            const std::byte* tile = strip + static_cast<std::size_t>(i) * k_tile_q4k_bytes;
-            alignas(32) int16_t sm[2][16];
+            for (int g = 0; g < 4; ++g) {
+                const __m256i x0 = load256(act[t][i].qs + 64 * g);
+                const __m256i x1 = load256(act[t][i].qs + 64 * g + 32);
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][0]),
+                                   _mm256_permute2x128_si256(x0, x1, 0x20));
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][1]),
+                                   _mm256_permute2x128_si256(x0, x1, 0x31));
+            }
+        }
+    }
+    __m256 acc[k_tile_rows][NT];
+    for (int r = 0; r < k_tile_rows; ++r) {
+        for (int t = 0; t < NT; ++t) acc[r][t] = _mm256_setzero_ps();
+    }
+    for (int i = 0; i < blocks; ++i) {
+        const std::byte* tile = strip + static_cast<std::size_t>(i) * k_tile_q4k_bytes;
+        __m128i bs[NT];
+        for (int t = 0; t < NT; ++t) {
+            const BlockQ8K& y = act[t][i];
+            bs[t] = _mm_hadd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(y.bsums)),
+                                   _mm_loadu_si128(reinterpret_cast<const __m128i*>(y.bsums + 8)));
+        }
+        for (int p = 0; p < k_tile_rows / 2; ++p) {
+            __m256i scales[2];
             __m128i min16[2];
             float dx[2];
             float mx[2];
             for (int r = 0; r < 2; ++r) {
                 const std::byte* hdr = tile + 2048 + 16 * (p + 8 * r);
                 const __m256i sm16 = _mm256_cvtepu8_epi16(unpack_scale_min(hdr + 4));
-                _mm256_store_si256(reinterpret_cast<__m256i*>(sm[r]), sm16);
+                scales[r] = _mm256_permute2x128_si256(sm16, sm16, 0x00);
                 min16[r] = _mm256_extracti128_si256(sm16, 1);
                 dx[r] = half(hdr);
                 mx[r] = half(hdr + 2);
@@ -182,36 +203,32 @@ void dot_tile_q4k(const std::byte* strip, int blocks, const BlockQ8K* const* act
                 const __m256i a = _mm256_permutevar8x32_epi32(load256(q), order);
                 const __m256i b = _mm256_permutevar8x32_epi32(load256(q + 32), order);
                 const __m256i rows[2] = {_mm256_unpacklo_epi64(a, b), _mm256_unpackhi_epi64(a, b)};
+                const __m256i pick = load256(k_q6_scale_pick[g]);
                 for (int r = 0; r < 2; ++r) {
-                    for (int h = 0; h < 2; ++h) {
-                        const int k = 2 * g + h;
-                        const __m128i bytes = h ? _mm256_extracti128_si256(rows[r], 1)
-                                                : _mm256_castsi256_si128(rows[r]);
-                        const __m256i w = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(bytes, 4), m4),
-                                                           _mm_and_si128(bytes, m4));
-                        const __m256i scale = _mm256_set1_epi16(sm[r][k]);
-                        for (int t = 0; t < NT; ++t) {
-                            const __m256i prod = _mm256_maddubs_epi16(w, load256(act[t][i].qs + 32 * k));
-                            s[r][t] = _mm256_add_epi32(s[r][t], _mm256_madd_epi16(prod, scale));
-                        }
+                    const __m256i lo = _mm256_and_si256(rows[r], m4);
+                    const __m256i hi = _mm256_and_si256(_mm256_srli_epi16(rows[r], 4), m4);
+                    const __m256i scale = _mm256_shuffle_epi8(scales[r], pick);
+                    for (int t = 0; t < NT; ++t) {
+                        const __m256i p16 = _mm256_add_epi16(
+                            _mm256_maddubs_epi16(lo, load256(lane_act[t][i][g][0])),
+                            _mm256_maddubs_epi16(hi, load256(lane_act[t][i][g][1])));
+                        s[r][t] = _mm256_add_epi32(s[r][t], _mm256_madd_epi16(p16, scale));
                     }
                 }
             }
-            for (int t = 0; t < NT; ++t) {
-                const BlockQ8K& y = act[t][i];
-                const __m128i bs = _mm_hadd_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(y.bsums)),
-                                                  _mm_loadu_si128(reinterpret_cast<const __m128i*>(y.bsums + 8)));
-                for (int r = 0; r < 2; ++r) {
-                    const __m256 mins = _mm256_cvtepi32_ps(_mm256_zextsi128_si256(_mm_madd_epi16(bs, min16[r])));
-                    acc[r][t] = _mm256_fmadd_ps(_mm256_set1_ps(dx[r] * y.d), _mm256_cvtepi32_ps(s[r][t]), acc[r][t]);
-                    acc[r][t] = _mm256_fmadd_ps(_mm256_set1_ps(-mx[r] * y.d), mins, acc[r][t]);
+            for (int r = 0; r < 2; ++r) {
+                const int row = p + 8 * r;
+                for (int t = 0; t < NT; ++t) {
+                    const float yd = act[t][i].d;
+                    const __m256 mins = _mm256_cvtepi32_ps(_mm256_zextsi128_si256(_mm_madd_epi16(bs[t], min16[r])));
+                    const __m256 v = _mm256_fmadd_ps(_mm256_set1_ps(dx[r] * yd), _mm256_cvtepi32_ps(s[r][t]), acc[row][t]);
+                    acc[row][t] = _mm256_fmadd_ps(_mm256_set1_ps(-mx[r] * yd), mins, v);
                 }
             }
         }
-        for (int t = 0; t < NT; ++t) {
-            out[p * NT + t] = hsum_ps(acc[0][t]);
-            out[(p + 8) * NT + t] = hsum_ps(acc[1][t]);
-        }
+    }
+    for (int r = 0; r < k_tile_rows; ++r) {
+        for (int t = 0; t < NT; ++t) out[r * NT + t] = hsum_ps(acc[r][t]);
     }
 }
 

@@ -1,0 +1,31 @@
+trace traces/route-trunk8.srtr: 23989 tokens x 40 layers x top-8
+
+== budget 1990 slots (49/layer uniform, 19.4% of experts)
+  LRU per layer, 49 slots, all layers           hit 0.797  fills/token 65.0  (test half)
+  today: 64 LRU slots on 31 layers, rest 0     hit 0.664  fills/token 35.7
+  static profile (uniform per layer), out of sample   hit 0.693
+  static profile (global ranking  ), out of sample   hit 0.703
+  static profile (global), in sample              hit 0.714
+  LRU, CPU serves misses, <= 1 async fills/layer/token, admit after 1 miss(es)   hit 0.801  fills/token 27.5
+  LRU, CPU serves misses, <= 1 async fills/layer/token, admit after 2 miss(es)   hit 0.801  fills/token 20.3
+  LRU, CPU serves misses, <= 2 async fills/layer/token, admit after 1 miss(es)   hit 0.804  fills/token 44.2
+  LRU, CPU serves misses, <= 2 async fills/layer/token, admit after 2 miss(es)   hit 0.802  fills/token 28.8
+  LRU, CPU serves misses, <= 4 async fills/layer/token, admit after 1 miss(es)   hit 0.801  fills/token 59.4
+  LRU, CPU serves misses, <= 4 async fills/layer/token, admit after 2 miss(es)   hit 0.800  fills/token 34.4
+  static + 10% adaptive (decayed counts)          hit 0.746  fills/token 2.44
+  static + 20% adaptive (decayed counts)          hit 0.769  fills/token 6.12
+
+== budget 2260 slots (56/layer uniform, 22.1% of experts)
+  LRU per layer, 56 slots, all layers           hit 0.825  fills/token 55.9  (test half)
+  today: 64 LRU slots on 35 layers, rest 0     hit 0.751  fills/token 39.8
+  static profile (uniform per layer), out of sample   hit 0.722
+  static profile (global ranking  ), out of sample   hit 0.731
+  static profile (global), in sample              hit 0.744
+  LRU, CPU serves misses, <= 1 async fills/layer/token, admit after 1 miss(es)   hit 0.827  fills/token 25.5
+  LRU, CPU serves misses, <= 1 async fills/layer/token, admit after 2 miss(es)   hit 0.826  fills/token 17.7
+  LRU, CPU serves misses, <= 2 async fills/layer/token, admit after 1 miss(es)   hit 0.830  fills/token 39.8
+  LRU, CPU serves misses, <= 2 async fills/layer/token, admit after 2 miss(es)   hit 0.827  fills/token 23.9
+  LRU, CPU serves misses, <= 4 async fills/layer/token, admit after 1 miss(es)   hit 0.829  fills/token 51.8
+  LRU, CPU serves misses, <= 4 async fills/layer/token, admit after 2 miss(es)   hit 0.827  fills/token 27.4
+  static + 10% adaptive (decayed counts)          hit 0.779  fills/token 2.67
+  static + 20% adaptive (decayed counts)          hit 0.802  fills/token 6.77

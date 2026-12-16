@@ -1,0 +1,8 @@
+  LRU per layer, 56 slots, all layers           hit 0.825  fills/token 55.9  (test half)
+  today: 64 LRU slots on 35 layers, rest 0     hit 0.751  fills/token 39.8
+  LRU, CPU serves misses, <= 1 async fills/layer/token, admit after 1 miss(es)   hit 0.827  fills/token 25.4
+  LRU, CPU serves misses, <= 1 async fills/layer/token, admit after 2 miss(es)   hit 0.826  fills/token 17.7
+  LRU, CPU serves misses, <= 2 async fills/layer/token, admit after 1 miss(es)   hit 0.830  fills/token 39.9
+  LRU, CPU serves misses, <= 2 async fills/layer/token, admit after 2 miss(es)   hit 0.828  fills/token 23.8
+  LRU, CPU serves misses, <= 4 async fills/layer/token, admit after 1 miss(es)   hit 0.829  fills/token 51.8
+  LRU, CPU serves misses, <= 4 async fills/layer/token, admit after 2 miss(es)   hit 0.827  fills/token 27.3

@@ -1,0 +1,29 @@
+profile written to traces/profile-trunk5-prose.sprf
+trace traces/route-trunk5.srtr: 23989 tokens x 40 layers x top-8
+
+== budget 1990 slots (49/layer uniform, 19.4% of experts)
+  LRU per layer, 49 slots, all layers           hit 0.797  fills/token 65.0  (test half)
+  today: 64 LRU slots on 31 layers, rest 0     hit 0.664  fills/token 35.6
+  static profile (uniform per layer), out of sample   hit 0.694
+  static profile (global ranking  ), out of sample   hit 0.703
+  static profile (global), in sample              hit 0.714
+  static + 10% adaptive (decayed counts)          hit 0.746  fills/token 2.45
+  static + 20% adaptive (decayed counts)          hit 0.769  fills/token 6.16
+
+== budget 2260 slots (56/layer uniform, 22.1% of experts)
+  LRU per layer, 56 slots, all layers           hit 0.825  fills/token 55.9  (test half)
+  today: 64 LRU slots on 35 layers, rest 0     hit 0.751  fills/token 39.8
+  static profile (uniform per layer), out of sample   hit 0.722
+  static profile (global ranking  ), out of sample   hit 0.731
+  static profile (global), in sample              hit 0.744
+  static + 10% adaptive (decayed counts)          hit 0.779  fills/token 2.67
+  static + 20% adaptive (decayed counts)          hit 0.802  fills/token 6.79
+
+== budget 2560 slots (64/layer uniform, 25.0% of experts)
+  LRU per layer, 64 slots, all layers           hit 0.852  fills/token 47.3  (test half)
+  today: 64 LRU slots on 40 layers, rest 0     hit 0.852  fills/token 47.3
+  static profile (uniform per layer), out of sample   hit 0.753
+  static profile (global ranking  ), out of sample   hit 0.758
+  static profile (global), in sample              hit 0.773
+  static + 10% adaptive (decayed counts)          hit 0.809  fills/token 2.77
+  static + 20% adaptive (decayed counts)          hit 0.826  fills/token 6.67

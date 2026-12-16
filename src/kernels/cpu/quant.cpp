@@ -124,6 +124,8 @@ void dot(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const
 
 bool supports_tiled(ExpertFormat fmt) noexcept { return fmt == ExpertFormat::q4_k; }
 
+bool supports_tiled_cols(int cols) noexcept { return cols > 0 && cols % k_block_elems == 0 && cols <= 16 * k_block_elems; }
+
 void dot_tile(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
               int tokens, float* out) noexcept {
     if (!supports_tiled(fmt)) return;

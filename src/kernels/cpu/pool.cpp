@@ -67,7 +67,8 @@ Pool::Pool(PoolShape shape, std::vector<LayerExperts> layers, std::span<const in
                      "cpu::Pool: unsupported expert format");
         SEPPIA_CHECK(l.down_layout == ExpertLayout::row_major &&
                          (l.gate_up_layout == ExpertLayout::row_major ||
-                          (supports_tiled(l.gate_up) && shape_.inter % k_tile_rows == 0)),
+                          (supports_tiled(l.gate_up) && supports_tiled_cols(shape_.hidden) &&
+                           shape_.inter % k_tile_rows == 0)),
                      "cpu::Pool: unsupported expert layout");
     }
     const auto units = static_cast<std::size_t>(k_max_jobs) * k_max_tokens;

@@ -1,0 +1,24 @@
+# handoff_bench: 40 layers per graph, CPU responder on cpu 2
+empty graph (40 x dummy kernel): 38.9 us
+handoff wait=pause store=plain tokens=1 gpu_sleep=0ns: graph 270.3 us -> 6.76 us per layer (minus dummy 5.79)
+handoff wait=pause store=plain tokens=1 gpu_sleep=100ns: graph 270.3 us -> 6.76 us per layer (minus dummy 5.79)
+handoff wait=pause store=plain tokens=4 gpu_sleep=0ns: graph 431.1 us -> 10.78 us per layer (minus dummy 9.80)
+handoff wait=pause store=plain tokens=4 gpu_sleep=100ns: graph 432.0 us -> 10.80 us per layer (minus dummy 9.83)
+handoff wait=pause store=nt tokens=1 gpu_sleep=0ns: graph 275.5 us -> 6.89 us per layer (minus dummy 5.91)
+handoff wait=pause store=nt tokens=1 gpu_sleep=100ns: graph 276.5 us -> 6.91 us per layer (minus dummy 5.94)
+handoff wait=pause store=nt tokens=4 gpu_sleep=0ns: graph 486.4 us -> 12.16 us per layer (minus dummy 11.19)
+handoff wait=pause store=nt tokens=4 gpu_sleep=100ns: graph 494.6 us -> 12.36 us per layer (minus dummy 11.39)
+handoff wait=mwaitx store=plain tokens=1 gpu_sleep=0ns: graph 273.0 us -> 6.83 us per layer (minus dummy 5.85)
+handoff wait=mwaitx store=plain tokens=1 gpu_sleep=100ns: graph 274.1 us -> 6.85 us per layer (minus dummy 5.88)
+handoff wait=mwaitx store=plain tokens=4 gpu_sleep=0ns: graph 460.7 us -> 11.52 us per layer (minus dummy 10.54)
+handoff wait=mwaitx store=plain tokens=4 gpu_sleep=100ns: graph 493.6 us -> 12.34 us per layer (minus dummy 11.37)
+handoff wait=mwaitx store=nt tokens=1 gpu_sleep=0ns: graph 300.8 us -> 7.52 us per layer (minus dummy 6.55)
+handoff wait=mwaitx store=nt tokens=1 gpu_sleep=100ns: graph 329.7 us -> 8.24 us per layer (minus dummy 7.27)
+handoff wait=mwaitx store=nt tokens=4 gpu_sleep=0ns: graph 488.4 us -> 12.21 us per layer (minus dummy 11.24)
+handoff wait=mwaitx store=nt tokens=4 gpu_sleep=100ns: graph 499.7 us -> 12.49 us per layer (minus dummy 11.52)
+with ~6 us of GPU work per layer: 461.8 us vs 226.3 us -> handoff adds 5.89 us per layer
+timeouts: 14
+H2D DMA 2 MB, source cold (DRAM): median 86.7 us (24.2 GB/s)
+H2D DMA 2 MB, source just read by CPU (cache): median 87.3 us (24.0 GB/s)
+H2D DMA 2 MB, source cold (DRAM): median 86.9 us (24.1 GB/s)
+H2D DMA 2 MB, source just read by CPU (cache): median 87.3 us (24.0 GB/s)

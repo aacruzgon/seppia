@@ -18,6 +18,7 @@ void dot(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const
 inline constexpr int k_tile_rows = 16;
 inline constexpr std::size_t k_tile_q4k_bytes = 2304;
 bool supports_tiled(ExpertFormat fmt) noexcept;
+bool supports_tiled_cols(int cols) noexcept;
 void dot_tile(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
               int tokens, float* out) noexcept;
 
