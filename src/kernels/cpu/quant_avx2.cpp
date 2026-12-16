@@ -159,11 +159,14 @@ inline __m128i iq4xs_scales16(const std::byte* hdr) noexcept {
     uint32_t sl = 0;
     std::memcpy(&sh, hdr + 2, 2);
     std::memcpy(&sl, hdr + 4, 4);
-    alignas(16) int16_t ls[8];
-    for (int ib = 0; ib < 8; ++ib) {
-        ls[ib] = static_cast<int16_t>((((sl >> (4 * ib)) & 0xFu) | (((sh >> (2 * ib)) & 3u) << 4)) - 32);
-    }
-    return _mm_load_si128(reinterpret_cast<const __m128i*>(ls));
+    const __m256i lo = _mm256_and_si256(
+        _mm256_srlv_epi32(_mm256_set1_epi32(static_cast<int>(sl)), _mm256_setr_epi32(0, 4, 8, 12, 16, 20, 24, 28)),
+        _mm256_set1_epi32(0xF));
+    const __m256i hi = _mm256_and_si256(
+        _mm256_srlv_epi32(_mm256_set1_epi32(sh), _mm256_setr_epi32(0, 2, 4, 6, 8, 10, 12, 14)),
+        _mm256_set1_epi32(3));
+    const __m256i ls = _mm256_sub_epi32(_mm256_or_si256(lo, _mm256_slli_epi32(hi, 4)), _mm256_set1_epi32(32));
+    return _mm_packs_epi32(_mm256_castsi256_si128(ls), _mm256_extracti128_si256(ls, 1));
 }
 
 inline __m256i dot_i8_pairs(__m256i w, __m256i a) noexcept {
