@@ -45,6 +45,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <future>
 #include <thread>
 #include <variant>
 #include <string>
@@ -65,10 +66,13 @@ constexpr int wide_bucket_index(int n) noexcept {
     return -1;
 }
 
+enum class LendKind : uint8_t { none, borrow, give_back };
+
 struct LendScratch {
     cuda::Heap heap;
     std::size_t full_bytes = 0;
     std::size_t resident_bytes = 0;
+    bool full_mapped = true;
 
     void resize(std::size_t bytes) {
         if (heap.base() == nullptr || bytes > full_bytes) {
@@ -77,10 +81,13 @@ struct LendScratch {
         }
         full_bytes = bytes;
         resident_bytes = bytes;
+        full_mapped = true;
         heap.grow(bytes);
     }
     void* data() const noexcept { return heap.base(); }
-    std::size_t capacity_bytes() const noexcept { return heap.mapped_bytes(); }
+    std::size_t capacity_bytes() const noexcept {
+        return heap.base() == nullptr ? 0 : (full_mapped ? full_bytes : resident_bytes);
+    }
     explicit operator bool() const noexcept { return heap.base() != nullptr; }
 };
 
@@ -226,6 +233,9 @@ struct Weights {
     std::size_t moe_host_bytes = 0;
 
     bool set_moe_cache_slots(int target_slots, Stream stream, bool coarse = false);
+    void resize_tables(int target_slots, Stream stream);
+    void unmap_planes(int target_slots);
+    bool map_planes(int target_slots, bool coarse);
     weights::Dense embed{};
     bool embed_on_host = false;
 
@@ -387,8 +397,9 @@ struct State {
     bool lend_on = false;
     bool lent = false;
     uint64_t lend_count = 0;
-    uint64_t lend_borrow_ns = 0;
-    uint64_t lend_return_ns = 0;
+    std::future<void> lend_task;
+    LendKind lend_kind = LendKind::none;
+    int lend_pending_live = 0;
     std::array<uint64_t, 2> lend_ns{};
     std::size_t lend_ring_bytes = 0;
     int lend_decode_slots = 0;
@@ -615,6 +626,12 @@ class Qwen4Runtime final : public ModelRuntime {
     bool borrow_prefill_vram();
     void return_prefill_vram();
     void regrow_moe_cache();
+    int regrow_target_slots() const;
+    int lend_target_slots() const;
+    void borrow_physical();
+    void undo_borrow();
+    void join_lend_task();
+    void poll_lend_task();
     void set_kv_mapped_tokens(int target_tokens);
     void grow_kv_mapped(int target_tokens);
     void shrink_kv_mapped(int target_tokens);
