@@ -84,6 +84,8 @@ Pool::~Pool() noexcept {
     stop_.store(true, std::memory_order_release);
     armed_.store(true, std::memory_order_release);
     armed_.notify_all();
+    wake_gen_.fetch_add(1, std::memory_order_acq_rel);
+    wake_gen_.notify_all();
     for (std::thread& t : workers_) {
         if (t.joinable()) t.join();
     }
@@ -91,7 +93,11 @@ Pool::~Pool() noexcept {
 
 void Pool::arm() noexcept {
     armed_.store(true, std::memory_order_release);
-    armed_.notify_all();
+    wake_gen_.fetch_add(1, std::memory_order_acq_rel);
+    if (parked_.load(std::memory_order_acquire) > 0) {
+        armed_.notify_all();
+        wake_gen_.notify_all();
+    }
 }
 
 void Pool::disarm() noexcept { armed_.store(false, std::memory_order_release); }
@@ -122,19 +128,33 @@ void Pool::run(int tid, int cpu) noexcept {
 }
 
 bool Pool::wait_request(uint32_t& seen) noexcept {
+    constexpr uint64_t k_idle_park_ns = 50'000'000;
+    constexpr uint32_t k_clock_every = 1024;
     const auto seq = std::atomic_ref(at<Request>(mailbox_, layout_.request)->seq);
-    while (true) {
+    uint32_t gen = wake_gen_.load(std::memory_order_acquire);
+    uint64_t idle_since = now_ns();
+    for (uint32_t spin = 0;; ++spin) {
         if (!armed_.load(std::memory_order_acquire)) {
             parked_.fetch_add(1, std::memory_order_acq_rel);
             armed_.wait(false, std::memory_order_acquire);
             parked_.fetch_sub(1, std::memory_order_acq_rel);
             seen = served_.load(std::memory_order_acquire);
+            gen = wake_gen_.load(std::memory_order_acquire);
+            idle_since = now_ns();
         }
         if (stop_.load(std::memory_order_acquire)) return false;
         const uint32_t s = seq.load(std::memory_order_acquire);
         if (s != seen && armed_.load(std::memory_order_acquire)) {
             seen = s;
             return true;
+        }
+        if (spin % k_clock_every == 0 && now_ns() - idle_since > k_idle_park_ns) {
+            parked_.fetch_add(1, std::memory_order_acq_rel);
+            wake_gen_.wait(gen, std::memory_order_acquire);
+            parked_.fetch_sub(1, std::memory_order_acq_rel);
+            gen = wake_gen_.load(std::memory_order_acquire);
+            idle_since = now_ns();
+            continue;
         }
         relax();
     }

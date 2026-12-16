@@ -370,6 +370,7 @@ if(SEPPIA_ENABLE_CUDA)
     src/kernels/moe/down.cu
     src/kernels/moe/down_120a.cu
     src/kernels/moe/exl3_moe.cu
+    src/kernels/moe/handoff.cu
     src/kernels/moe/lora.cu
     src/kernels/moe/repack.cu
     src/kernels/moe/route.cu
@@ -537,6 +538,7 @@ if(SEPPIA_ENABLE_CUDA)
   )
   target_link_libraries(seppia_model_qwen4 PUBLIC
     seppia_model_qwen4_host
+    seppia_kernels_cpu
     seppia_models_common
     seppia_lora
     seppia_kernels_gdn

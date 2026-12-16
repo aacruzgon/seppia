@@ -4,6 +4,12 @@
 #include <cstdint>
 #include <type_traits>
 
+#ifdef __CUDACC__
+#define SEPPIA_MAILBOX_HD __host__ __device__
+#else
+#define SEPPIA_MAILBOX_HD
+#endif
+
 namespace seppia::kernels::cpu {
 
 inline constexpr int k_block_elems = 256;
@@ -53,11 +59,11 @@ struct MailboxLayout {
     int act_blocks = 0;
 };
 
-constexpr std::size_t align_line(std::size_t bytes) noexcept {
+SEPPIA_MAILBOX_HD constexpr std::size_t align_line(std::size_t bytes) noexcept {
     return (bytes + k_line_bytes - 1) / k_line_bytes * k_line_bytes;
 }
 
-constexpr MailboxLayout mailbox_layout(int hidden) noexcept {
+SEPPIA_MAILBOX_HD constexpr MailboxLayout mailbox_layout(int hidden) noexcept {
     MailboxLayout l{};
     l.hidden = hidden;
     l.act_blocks = hidden / k_block_elems;
@@ -73,3 +79,5 @@ constexpr MailboxLayout mailbox_layout(int hidden) noexcept {
 static_assert(mailbox_layout(2048).total_bytes == 86912);
 
 }  // namespace seppia::kernels::cpu
+
+#undef SEPPIA_MAILBOX_HD

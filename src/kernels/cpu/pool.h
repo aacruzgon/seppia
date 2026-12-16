@@ -82,6 +82,7 @@ class Pool {
     alignas(k_line_bytes) std::atomic<uint64_t> start_ns_{0};
     alignas(k_line_bytes) std::atomic<uint32_t> served_{0};
     alignas(k_line_bytes) std::atomic<bool> armed_{false};
+    std::atomic<uint32_t> wake_gen_{0};
     std::atomic<int> parked_{0};
     std::atomic<bool> stop_{false};
     std::atomic<int> pinned_{0};

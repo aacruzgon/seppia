@@ -1,5 +1,6 @@
 #include "models/common/head_policy.h"
 #include "models/qwen4/internal.h"
+#include "kernels/moe/handoff.h"
 
 #include "core/cuda_check.h"
 #include "core/check.h"
@@ -1551,12 +1552,15 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
     nn::Tensor<__nv_bfloat16> up_act{};
     nn::Tensor<float> moe_acc{};
     const kernels::moe::cache::Table& cache = lw.moe.cache;
-    const bool fused_s8tc =
-        !is_prefill && kernels::moe::supports_fused_s8tc_decode(lw.moe.experts, tokens, shape);
+    const bool cpu_moe = !is_prefill && state_->cpu_channel.active() && cache.active();
+    const bool fused_s8tc = !is_prefill && !cpu_moe &&
+                            kernels::moe::supports_fused_s8tc_decode(lw.moe.experts, tokens, shape);
+    nn::Tensor<float> gpu_wts{};
     if (!is_prefill) {
         top_idx = c.alloc<int32_t>(tokens, shape.top_k);
         slot_idx = cache.is_backed() ? c.alloc<int32_t>(tokens, shape.top_k) : top_idx;
         top_wts = c.alloc<float>(tokens, shape.top_k);
+        gpu_wts = cpu_moe ? c.alloc<float>(tokens, shape.top_k) : top_wts;
         if (!fused_s8tc) {
             up_act = c.alloc<__nv_bfloat16>(tokens * shape.top_k, shape.inter);
             moe_acc = c.alloc<float>(tokens, hidden);
@@ -1639,7 +1643,26 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
             }
             if (fork_shared) state_->fork_event.record(main_stream);
             kernels::dense::router(rcall, cfg_.facts, cfg_.profile.precision.paths, c.stream);
-            if (cache.active()) {
+            if (state_->route_trace_cap > 0) {
+                const auto layer = static_cast<int>(&lw - weights_->layers.data());
+                kernels_q4::route_trace(top_idx.data, tokens, shape.top_k, layer, model_.num_layers,
+                                        static_cast<uint8_t*>(state_->route_trace.device_ptr()),
+                                        static_cast<uint32_t*>(state_->route_trace_counter.data()),
+                                        state_->route_trace_cap, c.stream);
+            }
+            if (cpu_moe) {
+                const auto layer = static_cast<int>(&lw - weights_->layers.data());
+                kernels::moe::handoff::publish(cache, layer, top_idx.data, top_wts.data,
+                                               reinterpret_cast<const uint16_t*>(x.data), tokens,
+                                               shape.top_k, slot_idx.data, gpu_wts.data,
+                                               state_->cpu_channel, c.stream);
+                if (state_->cpu_channel.promote) {
+                    state_->cpu_fill_fork.record(c.stream);
+                    state_->cpu_fill_fork.wait(state_->cpu_fill_stream.get());
+                    kernels::moe::cache::fill(cache, k_cpu_fill_blocks, state_->cpu_fill_stream.get());
+                    state_->cpu_fill_pending = true;
+                }
+            } else if (cache.active()) {
                 kernels::moe::cache::remap(cache, top_idx.data, tokens * shape.top_k,
                                            slot_idx.data, c.stream);
                 kernels::moe::cache::fill(cache, cfg_.facts.sms, c.stream);
@@ -1674,8 +1697,12 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 kernels::moe::up(x_u16, tokens, exec_idx, lw.moe.experts, act_u16, mpol, c.stream,
                                  shape, nullptr, &mws);
 
-                kernels::moe::down(act_u16, tokens, exec_idx, top_wts.data, lw.moe.experts, nullptr,
+                kernels::moe::down(act_u16, tokens, exec_idx, gpu_wts.data, lw.moe.experts, nullptr,
                                    nullptr, moe_acc.data, nullptr, mws, mpol, c.stream, shape);
+                if (cpu_moe) {
+                    kernels::moe::handoff::collect(state_->cpu_channel, tokens, moe_acc.data,
+                                                   static_cast<std::size_t>(hidden), c.stream);
+                }
             }
             if (fork_shared) {
                 state_->fork_event.wait(state_->aux_stream.get());
@@ -1881,6 +1908,11 @@ void Qwen4Runtime::emit_decode_full(nn::Ctx& c, int m, bool deferred_commit, boo
                   next_layer_wants_hc_q8(il, model_.num_layers, true, m), 0, state_->dev_pos,
                   nullptr, false, sparse_qsa, def_ptr, state_->dev_taps, tok_dev);
     }
+    if (state_->cpu_fill_pending && !c.is_measuring()) {
+        state_->cpu_fill_join.record(state_->cpu_fill_stream.get());
+        state_->cpu_fill_join.wait(c.stream);
+        state_->cpu_fill_pending = false;
+    }
     if (!c.is_measuring()) {
         seal_step_all_layers(m, c.stream);
     }
@@ -1941,6 +1973,7 @@ const float* Qwen4Runtime::run_decode_impl(int m, bool allow_graph, bool record_
                                            const kernels::TreeSpec* tree_spec_dev) {
     SEPPIA_CHECK(m >= 1 && m <= k_max_decode_m, "qwen4: decode width out of range");
     ensure_kv_capacity(state_->cur_pos + m);
+    if (state_->cpu_pool) state_->cpu_pool->arm();
 
     const bool is_tree = (tree_spec_dev != nullptr);
     if (is_tree && tree_spec_dev != bound_tree_spec_dev_) {

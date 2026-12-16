@@ -25,6 +25,7 @@ gpu::CtxLimit parse_ctx_limit(std::string_view spec);
 void parse_host_budget(std::string_view spec, tier::Settings& tier);
 std::size_t parse_vram_budget(std::string_view key, std::string_view spec);
 std::optional<std::size_t> parse_moe_host(std::string_view key, std::string_view spec);
+std::vector<int> parse_cpu_list(std::string_view key, std::string_view spec);
 PleIoPreference parse_ple_io(std::string_view key, std::string_view spec);
 std::optional<std::size_t> parse_ple_cache(std::string_view key, std::string_view spec);
 edit::ControlVector parse_control_vector_item(std::string_view key, std::string_view raw,

@@ -77,6 +77,7 @@ models::RuntimeConfig make_runtime_config(const ResolvedOptions& resolved, const
     cfg.enable_spec = enable_spec;
     cfg.vram_budget_bytes = resolved.vram_budget_bytes;
     cfg.moe_host_bytes = resolved.options.moe_host_bytes;
+    cfg.cpu_expert_cores = resolved.options.cpu_expert_cores;
     return cfg;
 }
 

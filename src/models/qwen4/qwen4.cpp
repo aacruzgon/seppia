@@ -8,8 +8,10 @@
 #include "core/bump.h"
 #include "core/math.h"
 #include "models/common/weight_helpers.h"
+#include "core/os.h"
 #include "core/perf.h"
 #include "models/common/registry.h"
+#include "kernels/cpu/quant.h"
 #include "models/qwen4/kernels.h"
 #include "nn/moe.h"
 
@@ -236,6 +238,16 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     }
 
     state_->kv_fmt = resolve_kv_format(cfg_.profile.precision.kv);
+    state_->route_trace_path = env::str("SEPPIA_ROUTE_TRACE");
+    if (!state_->route_trace_path.empty()) {
+        constexpr uint32_t k_trace_tokens = 200000;
+        state_->route_trace_cap = k_trace_tokens;
+        state_->route_trace = cuda::MappedHost(static_cast<std::size_t>(k_trace_tokens) *
+                                               static_cast<std::size_t>(model_.num_layers) *
+                                               static_cast<std::size_t>(model_.top_k));
+        state_->route_trace_counter = cuda::DeviceBuffer(64);
+        state_->route_trace_counter.zero_async(stream_.get());
+    }
     state_->aux_stream = cuda::OwnedStream::create(false);
     state_->fork_event = cuda::Event::create();
     state_->join_event = cuda::Event::create();
@@ -246,6 +258,7 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     tap_slot_.assign(static_cast<std::size_t>(model_.num_layers), -1);
 
     weights_ = load_weights(cfg_, model_, stream_.get());
+    init_cpu_experts();
     state_->has_ple = weights_->has_ple_table && model_.ple_layer_idx >= 0 &&
                       model_.ple_layer_idx < model_.num_layers &&
                       weights_->layers[static_cast<std::size_t>(model_.ple_layer_idx)].ple.valid();
@@ -294,6 +307,92 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
     }
     cuda::drain_teardown(stream_.get());
     if (weights_ != nullptr) report_cache(*weights_, stream_.get());
+    if (state_ && state_->route_trace_cap > 0) dump_route_trace();
+}
+
+void Qwen4Runtime::init_cpu_experts() {
+    if (cfg_.cpu_expert_cores.empty()) return;
+    auto& ps = perf::state();
+    if (!kernels::cpu::has_avx2()) {
+        ps.note("moe_cpu_off", "CPU experts need AVX2, FMA and F16C; misses stay on PCIe");
+        return;
+    }
+    auto host_of = [&](const std::byte* dev) -> const std::byte* {
+        for (const cuda::PinnedHost& pin : weights_->moe_pinned) {
+            if (static_cast<const std::byte*>(pin.device_ptr()) == dev) return pin.data();
+        }
+        return nullptr;
+    };
+    std::vector<kernels::cpu::LayerExperts> layers(weights_->layers.size());
+    for (std::size_t il = 0; il < weights_->layers.size(); ++il) {
+        const LayerWeights& lw = weights_->layers[il];
+        const kernels::moe::cache::Table& t = lw.moe.cache;
+        const weights::Expert& ex = lw.moe.experts;
+        const bool tiled_ok = ex.w13_layout == weights::ExpertLayout::row_major ||
+                              kernels::cpu::supports_tiled(ex.w13_format);
+        const bool ok = t.is_backed() && t.plane_count == 2 &&
+                        ex.gate_up == weights::GateUpLayout::split &&
+                        kernels::cpu::supports(ex.w13_format) && kernels::cpu::supports(ex.w2_format) &&
+                        ex.w2_layout == weights::ExpertLayout::row_major && tiled_ok;
+        const std::byte* w13 = ok ? host_of(t.planes[0].src) : nullptr;
+        const std::byte* w2 = ok ? host_of(t.planes[1].src) : nullptr;
+        if (w13 == nullptr || w2 == nullptr) {
+            ps.note("moe_cpu_off", "a MoE layer is not cached or its expert format/layout has no "
+                                   "CPU kernel; misses stay on PCIe");
+            return;
+        }
+        layers[il] = kernels::cpu::LayerExperts{w13, w2, t.planes[0].stride_bytes,
+                                                t.planes[1].stride_bytes, ex.w13_format, ex.w2_format,
+                                                ex.w13_layout, ex.w2_layout};
+    }
+    const kernels::cpu::MailboxLayout layout = kernels::cpu::mailbox_layout(model_.hidden);
+    state_->cpu_mailbox = cuda::MappedHost(layout.total_bytes);
+    state_->cpu_ctl = cuda::DeviceBuffer(64);
+    state_->cpu_ctl.zero_async(stream_.get());
+    state_->cpu_miss_stamp = cuda::DeviceBuffer(
+        kernels::moe::handoff::miss_stamp_bytes(model_.num_layers, model_.experts));
+    state_->cpu_miss_stamp.zero_async(stream_.get());
+    state_->cpu_fill_stream = cuda::OwnedStream::create(false);
+    state_->cpu_fill_fork = cuda::Event::create();
+    state_->cpu_fill_join = cuda::Event::create();
+    cuda::sync_setup(stream_.get());
+    state_->cpu_pool = std::make_unique<kernels::cpu::Pool>(
+        kernels::cpu::PoolShape{model_.hidden, model_.inter_size, model_.experts}, std::move(layers),
+        cfg_.cpu_expert_cores, static_cast<std::byte*>(state_->cpu_mailbox.data()));
+    kernels::moe::handoff::Channel ch{};
+    ch.mailbox = static_cast<std::byte*>(state_->cpu_mailbox.device_ptr());
+    ch.ctl = static_cast<uint32_t*>(state_->cpu_ctl.data());
+    ch.miss_stamp = static_cast<uint32_t*>(state_->cpu_miss_stamp.data());
+    ch.hidden = model_.hidden;
+    ch.experts = model_.experts;
+    state_->cpu_channel = ch;
+    char msg[192];
+    std::snprintf(msg, sizeof(msg), "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers",
+                  state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers);
+    log::info(msg);
+}
+
+void Qwen4Runtime::dump_route_trace() const noexcept {
+    uint32_t tokens = 0;
+    if (cudaMemcpy(&tokens, state_->route_trace_counter.data(), sizeof(tokens),
+                   cudaMemcpyDeviceToHost) != cudaSuccess) {
+        return;
+    }
+    tokens = std::min(tokens, state_->route_trace_cap);
+    std::FILE* f = os::open_file_write(state_->route_trace_path);
+    if (f == nullptr) return;
+    const uint32_t hdr[4] = {0x52545253u, static_cast<uint32_t>(model_.num_layers),
+                             static_cast<uint32_t>(model_.top_k), tokens};
+    std::fwrite(hdr, sizeof(hdr), 1, f);
+    std::fwrite(state_->route_trace.data(), static_cast<std::size_t>(tokens) *
+                                                static_cast<std::size_t>(model_.num_layers) *
+                                                static_cast<std::size_t>(model_.top_k),
+                1, f);
+    std::fclose(f);
+    char msg[160];
+    std::snprintf(msg, sizeof(msg), "qwen4: route trace %u tokens -> %s", tokens,
+                  state_->route_trace_path.c_str());
+    log::info(msg);
 }
 
 draft::SharedWeights Qwen4Runtime::shared_drafter_weights() const noexcept {

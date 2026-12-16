@@ -1,0 +1,39 @@
+#pragma once
+
+#include "kernels/moe/cache.h"
+
+#include <cuda_runtime.h>
+
+#include <cstddef>
+#include <cstdint>
+
+namespace seppia::kernels::moe::handoff {
+
+inline constexpr int k_ctl_words = 4;
+inline constexpr uint32_t k_error_timeout = 1u;
+inline constexpr uint32_t k_error_status = 2u;
+
+inline constexpr uint32_t k_admit_window = 64;
+
+struct Channel {
+    std::byte* mailbox = nullptr;
+    uint32_t* ctl = nullptr;
+    uint32_t* miss_stamp = nullptr;
+    int hidden = 0;
+    int experts = 0;
+    bool promote = true;
+    long long timeout_ns = 2000000000LL;
+
+    bool active() const noexcept { return mailbox != nullptr && ctl != nullptr; }
+};
+
+std::size_t miss_stamp_bytes(int layers, int experts) noexcept;
+
+void publish(const cache::Table& t, int layer, const int32_t* top_idx, const float* top_wts,
+             const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
+             const Channel& ch, cudaStream_t stream);
+
+void collect(const Channel& ch, int tokens, float* rows, std::size_t row_stride_elems,
+             cudaStream_t stream);
+
+}  // namespace seppia::kernels::moe::handoff

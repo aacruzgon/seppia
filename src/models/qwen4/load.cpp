@@ -2501,7 +2501,9 @@ ResidencyPlan plan_moe_residency(const checkpoint::Bundle& bundle, bool is_gguf,
         pin_budget = std::min(pin_budget, ram_budget);
     }
 
-    const int min_slots = std::min(experts, kernels::moe::k_max_decode_m * model.top_k);
+    const int min_slots = cfg.cpu_expert_cores.empty()
+                              ? std::min(experts, kernels::moe::k_max_decode_m * model.top_k)
+                              : 1;
     moe_host::Plan p = moe_host::plan(layer_expert_bytes, experts, min_slots, resident_est,
                                       cfg.vram_budget_bytes, cfg.moe_host_bytes, pin_budget);
     if (p.infeasible) {

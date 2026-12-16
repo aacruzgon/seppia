@@ -2213,4 +2213,34 @@ void scale_bf16_unpad(const __nv_bfloat16* src, int src_ld, __nv_bfloat16* dst, 
                        "qwen4::scale_bf16_unpad: invalid arguments", stream);
 }
 
+
+namespace {
+
+__global__ void route_trace_kernel(const int32_t* __restrict__ top_idx, int tokens, int top_k,
+                                   int layer, int layers, uint8_t* __restrict__ trace,
+                                   uint32_t* __restrict__ counter, uint32_t cap_tokens) {
+    const uint32_t base = *counter;
+    const int i = static_cast<int>(threadIdx.x);
+    if (i < tokens * top_k) {
+        const uint32_t pos = base + static_cast<uint32_t>(i / top_k);
+        if (pos < cap_tokens) {
+            trace[(static_cast<std::size_t>(pos) * layers + layer) * top_k + i % top_k] =
+                static_cast<uint8_t>(top_idx[i]);
+        }
+    }
+    __syncthreads();
+    if (layer == layers - 1 && i == 0) *counter = base + static_cast<uint32_t>(tokens);
+}
+
+}  // namespace
+
+void route_trace(const int32_t* top_idx, int tokens, int top_k, int layer, int layers,
+                 uint8_t* trace, uint32_t* counter, uint32_t cap_tokens, cudaStream_t stream) {
+    SEPPIA_CHECK(tokens * top_k <= 256 && trace != nullptr && counter != nullptr,
+                 "qwen4::route_trace: invalid input");
+    route_trace_kernel<<<1, 256, 0, stream>>>(top_idx, tokens, top_k, layer, layers, trace,
+                                              counter, cap_tokens);
+    CUDA_CHECK(cudaGetLastError());
+}
+
 }  // namespace seppia::models::qwen4::kernels_q4

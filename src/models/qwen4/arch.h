@@ -53,6 +53,7 @@ inline constexpr int k_ple_conv_k = 4;
 inline constexpr int k_ple_conv_hist = (k_ple_conv_k - 1) * k_ple_ngram_size;
 
 inline constexpr int k_max_decode_m = 8;
+inline constexpr int k_cpu_fill_blocks = 4;
 inline constexpr int k_max_ple_ngram = 4;
 inline constexpr int k_max_ple_heads = 32;
 

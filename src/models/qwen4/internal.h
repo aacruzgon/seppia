@@ -15,6 +15,8 @@
 #include "models/common/pruned_head.h"
 #include "models/common/model.h"
 #include "models/common/spec_helpers.h"
+#include "kernels/cpu/pool.h"
+#include "kernels/moe/handoff.h"
 #include "models/qwen4/arch.h"
 #include "models/qwen4/ple.h"
 #include "models/qwen4/kernels.h"
@@ -44,6 +46,7 @@
 #include <span>
 #include <thread>
 #include <variant>
+#include <string>
 #include <vector>
 
 namespace seppia::models::qwen4 {
@@ -359,6 +362,21 @@ struct State {
     cuda::Arena prefill_scratch;
     int prefill_chunk_cap = 0;
 
+    cuda::MappedHost cpu_mailbox;
+    std::unique_ptr<kernels::cpu::Pool> cpu_pool;
+    cuda::DeviceBuffer cpu_ctl;
+    cuda::DeviceBuffer cpu_miss_stamp;
+    cuda::OwnedStream cpu_fill_stream;
+    cuda::Event cpu_fill_fork;
+    cuda::Event cpu_fill_join;
+    kernels::moe::handoff::Channel cpu_channel{};
+    bool cpu_fill_pending = false;
+
+    cuda::MappedHost route_trace;
+    cuda::DeviceBuffer route_trace_counter;
+    uint32_t route_trace_cap = 0;
+    std::string route_trace_path;
+
     cuda::OwnedStream aux_stream;
     cuda::Event fork_event;
     cuda::Event join_event;
@@ -414,6 +432,8 @@ class Qwen4Runtime final : public ModelRuntime {
   public:
     Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan);
     ~Qwen4Runtime() noexcept override;
+    void dump_route_trace() const noexcept;
+    void init_cpu_experts();
 
     const ModelConfig& config() const noexcept override { return model_; }
     const gpu::Facts& facts() const noexcept override { return cfg_.facts; }

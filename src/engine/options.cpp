@@ -137,6 +137,30 @@ std::optional<std::size_t> parse_moe_host(std::string_view key, std::string_view
     return parse_auto_off_mib_bytes(key, spec, "empty MoE host budget");
 }
 
+std::vector<int> parse_cpu_list(std::string_view key, std::string_view spec) {
+    const std::string lower = parse::ascii_lower(parse::trim_ascii(spec));
+    std::vector<int> cpus;
+    if (lower == "off" || lower == "none") return cpus;
+    std::string_view rest = lower;
+    while (!rest.empty()) {
+        const std::size_t comma = rest.find(',');
+        const std::string_view item = parse::trim_ascii(rest.substr(0, comma));
+        rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+        const std::size_t dash = item.find('-');
+        const std::string lo_s(item.substr(0, dash));
+        const int lo = parse::number<int>(key, spec, lo_s);
+        const int hi = dash == std::string_view::npos
+                           ? lo
+                           : parse::number<int>(key, spec, std::string(item.substr(dash + 1)));
+        if (lo < 0 || hi < lo || hi > 1023) parse::fail(key, spec, "wanted off or a cpu list such as 1-5 or 1-5,9-13");
+        for (int c = lo; c <= hi; ++c) {
+            if (std::find(cpus.begin(), cpus.end(), c) == cpus.end()) cpus.push_back(c);
+        }
+    }
+    if (cpus.empty() || cpus.size() > 64) parse::fail(key, spec, "wanted 1..64 cpus");
+    return cpus;
+}
+
 PleIoPreference parse_ple_io(std::string_view key, std::string_view spec) {
     const std::string lower = parse::ascii_lower(parse::trim_ascii(spec));
     if (lower.empty()) parse::fail(key, spec, "empty PLE I/O mode");
@@ -293,6 +317,9 @@ Options options_from_env(Options base) {
     }
     if (const std::string v = env::str("SEPPIA_MOE_HOST_MB"); !v.empty()) {
         base.moe_host_bytes = parse_moe_host("SEPPIA_MOE_HOST_MB", v);
+    }
+    if (const std::string v = env::str("SEPPIA_CPU_EXPERTS"); !v.empty()) {
+        base.cpu_expert_cores = parse_cpu_list("SEPPIA_CPU_EXPERTS", v);
     }
     if (const std::string v = env::str("SEPPIA_LAYER_POLICY"); !v.empty()) {
         auto saved_dir = base.weight_overrides.quant_override_dir;
