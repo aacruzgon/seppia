@@ -199,7 +199,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     const bool pulled = tid < n && slot < 0 && pull_slot[top_idx[tid]] >= 0;
     if (pulled) slot = pull_slot[top_idx[tid]];
     if (tid < n) {
-        const int placeholder = sh.any_slot[tid / top_k];
+        const int placeholder = tokens == 1 ? sh.any_slot[tid / top_k] : -1;
         gpu_idx[tid] = slot >= 0 ? slot : placeholder;
         gpu_wts[tid] = slot >= 0 ? top_wts[tid] : 0.0f;
         if (split_idx != nullptr) {
