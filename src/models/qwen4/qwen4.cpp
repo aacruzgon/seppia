@@ -154,7 +154,7 @@ std::vector<kernels::gdn::CommitLayerDesc> build_gdn_commit_descs(
 
 }  // namespace
 
-bool Weights::set_moe_cache_slots(int target_slots, Stream stream) {
+bool Weights::set_moe_cache_slots(int target_slots, Stream stream, bool coarse) {
     if (moe_cache_planes.empty() || moe_cache_max_slots <= 0) return false;
     target_slots = std::clamp(target_slots, moe_cache_floor_slots, moe_cache_max_slots);
     if (target_slots == moe_cache_live_slots) return false;
@@ -184,7 +184,7 @@ bool Weights::set_moe_cache_slots(int target_slots, Stream stream) {
             for (; grown < moe_cache_planes.size(); ++grown) {
                 MoeCachePlane& mp = moe_cache_planes[grown];
                 mp.heap.grow(static_cast<std::size_t>(target_slots) * mp.stride_bytes,
-                             mp.chunk_bytes);
+                             coarse ? 0 : mp.chunk_bytes);
             }
         } catch (...) {
             for (std::size_t i = 0; i < grown; ++i) {
@@ -330,14 +330,17 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
     cuda::drain_teardown(stream_.get());
     if (weights_ != nullptr) report_cache(*weights_, stream_.get());
     if (state_ && state_->lend_count > 0) {
-        char msg[224];
+        char msg[320];
         const double n = static_cast<double>(state_->lend_count);
         std::snprintf(msg, sizeof(msg),
-                      "qwen4: prefill slot lending: %llu prefills borrowed, %.2f ms borrow + %.2f ms "
-                      "return on average, decode cache %d slots per layer",
+                      "qwen4: prefill slot lending: %llu prefills borrowed, borrow %.2f ms (cache shrink "
+                      "%.2f), return %.2f ms after the prefill's sync (unmap %.2f), decode cache %d "
+                      "slots per layer",
                       static_cast<unsigned long long>(state_->lend_count),
                       static_cast<double>(state_->lend_borrow_ns) / 1e6 / n,
-                      static_cast<double>(state_->lend_return_ns) / 1e6 / n, state_->lend_decode_slots);
+                      static_cast<double>(state_->lend_ns[0]) / 1e6 / n,
+                      static_cast<double>(state_->lend_return_ns) / 1e6 / n,
+                      static_cast<double>(state_->lend_ns[1]) / 1e6 / n, state_->lend_decode_slots);
         try {
             log::info(msg);
         } catch (...) {
@@ -1591,7 +1594,7 @@ void Qwen4Runtime::regrow_moe_cache() {
         --next_slots;
     }
     if (next_slots > weights_->moe_cache_live_slots &&
-        weights_->set_moe_cache_slots(next_slots, stream_.get())) {
+        weights_->set_moe_cache_slots(next_slots, stream_.get(), state_->lend_on)) {
         clear_all_graphs();
     }
 }
@@ -1616,6 +1619,9 @@ bool Qwen4Runtime::borrow_prefill_vram() {
         if (weights_->set_moe_cache_slots(next, stream_.get())) clear_all_graphs();
         CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
     }
+    const auto t1 = std::chrono::steady_clock::now();
+    state_->lend_ns[0] += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     try {
         sc.heap.grow(sc.full_bytes);
         if (ring) state_->expert_stream.map();
@@ -1638,10 +1644,13 @@ bool Qwen4Runtime::borrow_prefill_vram() {
 
 void Qwen4Runtime::return_prefill_vram() {
     if (!state_->lend_on || !state_->lent) return;
-    const auto t0 = std::chrono::steady_clock::now();
     cuda::sync_setup(stream_.get());
+    const auto t0 = std::chrono::steady_clock::now();
     state_->prefill_scratch.heap.shrink(state_->prefill_scratch.resident_bytes);
     if (state_->expert_stream) state_->expert_stream.unmap();
+    const auto t1 = std::chrono::steady_clock::now();
+    state_->lend_ns[1] += static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count());
     weights_->moe_cache_max_slots = weights_->moe_cache_cap_slots;
     regrow_moe_cache();
     state_->lent = false;
@@ -1691,6 +1700,7 @@ void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
         state_->lent = true;
         return_prefill_vram();
         state_->lend_return_ns = 0;
+        state_->lend_ns = {};
         state_->lend_decode_slots = weights_->moe_cache_live_slots;
         char msg[256];
         std::snprintf(msg, sizeof(msg),
