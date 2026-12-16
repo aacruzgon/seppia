@@ -16,6 +16,9 @@ namespace seppia::models::qwen4::kernels_q4 {
 void route_trace(const int32_t* top_idx, int tokens, int top_k, int layer, int layers,
                  uint8_t* trace, uint32_t* counter, uint32_t cap_tokens, cudaStream_t stream);
 
+void state_trace(const __nv_bfloat16* x, int tokens, int hidden, int layer, int layers, int slot,
+                 uint16_t* trace, const uint32_t* counter, uint32_t cap_tokens, cudaStream_t stream);
+
 void broadcast_hc_init(const __nv_bfloat16* embed, __nv_bfloat16* hc_state, int tokens, int hidden,
                        int hc_count, cudaStream_t stream);
 
