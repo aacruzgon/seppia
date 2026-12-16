@@ -68,8 +68,6 @@ constexpr int wide_bucket_index(int n) noexcept {
     return -1;
 }
 
-enum class LendKind : uint8_t { none, borrow, give_back };
-
 struct LendScratch {
     cuda::Heap heap;
     std::size_t full_bytes = 0;
@@ -418,12 +416,10 @@ struct State {
     bool lend_on = false;
     bool lent = false;
     uint64_t lend_count = 0;
-    std::future<void> lend_task;
-    LendKind lend_kind = LendKind::none;
-    int lend_pending_live = 0;
-    std::array<uint64_t, 2> lend_ns{};
     std::size_t lend_ring_bytes = 0;
     int lend_decode_slots = 0;
+    int lend_prefill_slots = 0;
+    std::size_t lend_aliased = 0;
     int prefill_chunk_cap = 0;
 
     cuda::MappedHost cpu_mailbox;
@@ -649,11 +645,8 @@ class Qwen4Runtime final : public ModelRuntime {
     void return_prefill_vram();
     void regrow_moe_cache();
     int regrow_target_slots() const;
-    int lend_target_slots() const;
-    void borrow_physical();
-    void undo_borrow();
-    void join_lend_task();
-    void poll_lend_task();
+    int mapped_cache_slots() const noexcept;
+    void setup_lending();
     void set_kv_mapped_tokens(int target_tokens);
     void grow_kv_mapped(int target_tokens);
     void shrink_kv_mapped(int target_tokens);

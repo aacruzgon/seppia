@@ -328,12 +328,6 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
 }
 
 Qwen4Runtime::~Qwen4Runtime() noexcept {
-    if (state_ && state_->lend_task.valid()) {
-        try {
-            state_->lend_task.get();
-        } catch (...) {
-        }
-    }
     if (state_) state_->ple_prefetch.shutdown();
     clear_all_graphs();
     vision_.reset();
@@ -346,14 +340,11 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
     cuda::drain_teardown(stream_.get());
     if (weights_ != nullptr) report_cache(*weights_, stream_.get());
     if (state_ && state_->lend_count > 0) {
-        char msg[320];
-        const double n = static_cast<double>(state_->lend_count);
+        char msg[160];
         std::snprintf(msg, sizeof(msg),
-                      "qwen4: prefill slot lending: %llu prefills borrowed, %.2f ms per borrow, %.2f ms "
-                      "per prefill waiting on the background return, decode cache %d slots per layer",
-                      static_cast<unsigned long long>(state_->lend_count),
-                      static_cast<double>(state_->lend_ns[0]) / 1e6 / n,
-                      static_cast<double>(state_->lend_ns[1]) / 1e6 / n, state_->lend_decode_slots);
+                      "qwen4: prefill slot lending: %llu prefills ran with %d slots, decode with %d",
+                      static_cast<unsigned long long>(state_->lend_count), state_->lend_prefill_slots,
+                      state_->lend_decode_slots);
         try {
             log::info(msg);
         } catch (...) {
@@ -1515,7 +1506,6 @@ void Qwen4Runtime::set_kv_mapped_tokens(int target_tokens) {
 }
 
 void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
-    join_lend_task();
     const KvLayoutBytes b = kv_layout_bytes(state_->kv_fmt, target_tokens, model_);
     const bool is_initial = state_->mapped_ctx == 0;
     const int prev_ctx = state_->mapped_ctx;
@@ -1571,7 +1561,6 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
 }
 
 void Qwen4Runtime::shrink_kv_mapped(int target_tokens) {
-    join_lend_task();
     const KvLayoutBytes b = kv_layout_bytes(state_->kv_fmt, target_tokens, model_);
     const int prev_ctx = state_->mapped_ctx;
     cuda::sync_setup(stream_.get());
@@ -1628,115 +1617,92 @@ void Qwen4Runtime::regrow_moe_cache() {
     }
 }
 
-int Qwen4Runtime::lend_target_slots() const {
-    const LendScratch& sc = state_->prefill_scratch;
-    const std::size_t need =
-        heap_grow_delta(sc.heap, sc.full_bytes) + state_->lend_ring_bytes + k_kv_grow_headroom_bytes;
+int Qwen4Runtime::mapped_cache_slots() const noexcept {
+    int slots = weights_->moe_cache_cap_slots;
+    for (const MoeCachePlane& mp : weights_->moe_cache_planes) {
+        if (mp.stride_bytes > 0) {
+            slots = std::min(slots, static_cast<int>(mp.heap.mapped_bytes() / mp.stride_bytes));
+        }
+    }
+    return slots;
+}
+
+void Qwen4Runtime::setup_lending() {
+    LendScratch& sc = state_->prefill_scratch;
+    const int prefill_slots = weights_->moe_cache_live_slots;
+    const std::size_t gran = std::max<std::size_t>(sc.heap.granularity_bytes(), 1);
+    cuda::sync_setup(stream_.get());
+    sc.heap.shrink(sc.resident_bytes);
+    const bool ring = static_cast<bool>(state_->expert_stream);
+    if (ring) state_->expert_stream.unmap();
+    const std::size_t scratch_va = math::align_up(sc.full_bytes, gran);
+    const std::size_t need = (scratch_va - sc.heap.mapped_bytes()) +
+                             math::align_up(state_->lend_ring_bytes, gran);
     std::size_t free_bytes = 0;
     std::size_t total_bytes = 0;
     CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
-    if (free_bytes >= need || weights_->moe_cache_slot_bytes == 0) return weights_->moe_cache_live_slots;
-    const int drop =
-        1 + static_cast<int>(math::ceil_div(need - free_bytes, weights_->moe_cache_slot_bytes));
-    return std::max(weights_->moe_cache_floor_slots, weights_->moe_cache_live_slots - drop);
-}
-
-void Qwen4Runtime::borrow_physical() {
-    cuda::sync_setup(stream_.get());
-    weights_->unmap_planes(weights_->moe_cache_live_slots);
-    for (int target = lend_target_slots(); target < weights_->moe_cache_live_slots;
-         target = lend_target_slots()) {
-        weights_->resize_tables(target, stream_.get());
-        cuda::sync_setup(stream_.get());
-        weights_->unmap_planes(target);
+    const std::size_t avail =
+        free_bytes > k_kv_grow_headroom_bytes ? free_bytes - k_kv_grow_headroom_bytes : 0;
+    int decode_slots = prefill_slots;
+    for (int s = weights_->moe_cache_cap_slots; s > prefill_slots; --s) {
+        std::size_t plane_bytes = 0;
+        for (const MoeCachePlane& mp : weights_->moe_cache_planes) {
+            plane_bytes += heap_grow_delta(mp.heap, static_cast<std::size_t>(s) * mp.stride_bytes);
+        }
+        if (std::max(plane_bytes, need) <= avail) {
+            decode_slots = s;
+            break;
+        }
     }
-    state_->prefill_scratch.heap.grow(state_->prefill_scratch.full_bytes);
-    if (state_->expert_stream && !state_->expert_stream.mapped()) state_->expert_stream.map();
-}
-
-void Qwen4Runtime::undo_borrow() {
-    state_->prefill_scratch.heap.shrink(state_->prefill_scratch.resident_bytes);
-    if (state_->expert_stream) state_->expert_stream.unmap();
-    regrow_moe_cache();
-    perf::state().note("prefill_lend",
-                       "prefill could not borrow VRAM back from the expert cache: short chunks, "
-                       "no expert ring");
+    std::vector<std::pair<unsigned long long, std::size_t>> chunks;
+    if (decode_slots > prefill_slots) {
+        chunks.reserve(weights_->moe_cache_planes.size());
+        for (MoeCachePlane& mp : weights_->moe_cache_planes) {
+            std::size_t bytes = 0;
+            const unsigned long long h =
+                mp.heap.grow_shared(static_cast<std::size_t>(decode_slots) * mp.stride_bytes, bytes);
+            if (h != 0) chunks.emplace_back(h, bytes);
+        }
+    }
+    std::size_t next = 0;
+    while (next < chunks.size() && sc.heap.mapped_bytes() + chunks[next].second <= scratch_va) {
+        sc.heap.map_alias(chunks[next].first, chunks[next].second);
+        ++next;
+    }
+    sc.heap.grow(sc.full_bytes);
+    if (ring) state_->expert_stream.map_aliased(chunks, next);
+    weights_->moe_cache_max_slots = weights_->moe_cache_cap_slots;
+    if (decode_slots > weights_->moe_cache_live_slots) {
+        weights_->resize_tables(decode_slots, stream_.get());
+    }
+    cuda::sync_setup(stream_.get());
+    state_->lend_on = decode_slots > prefill_slots;
+    sc.full_mapped = !state_->lend_on;
+    state_->lent = false;
+    state_->lend_prefill_slots = prefill_slots;
+    state_->lend_decode_slots = decode_slots;
+    state_->lend_aliased = next;
 }
 
 bool Qwen4Runtime::borrow_prefill_vram() {
-    join_lend_task();
-    if (state_->lent) return true;
-    const auto t0 = std::chrono::steady_clock::now();
-    const int target = lend_target_slots();
-    if (target < weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
-    try {
-        borrow_physical();
-    } catch (const std::exception&) {
-        undo_borrow();
-        return false;
+    if (!state_->lend_on || state_->lent) return true;
+    if (weights_->moe_cache_live_slots > state_->lend_prefill_slots) {
+        weights_->resize_tables(state_->lend_prefill_slots, stream_.get());
     }
-    state_->lent = true;
+    if (state_->expert_stream) state_->expert_stream.order_after(stream_.get());
     state_->prefill_scratch.full_mapped = true;
+    state_->lent = true;
     ++state_->lend_count;
-    state_->lend_ns[0] += static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0)
-            .count());
     return true;
 }
 
 void Qwen4Runtime::return_prefill_vram() {
     if (!state_->lend_on || !state_->lent) return;
-    state_->lent = false;
+    if (state_->expert_stream) state_->expert_stream.order_before(stream_.get());
+    const int target = std::min(state_->lend_decode_slots, mapped_cache_slots());
+    if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
     state_->prefill_scratch.full_mapped = false;
-    weights_->moe_cache_max_slots = weights_->moe_cache_cap_slots;
-    state_->lend_kind = LendKind::give_back;
-    state_->lend_pending_live = weights_->moe_cache_live_slots;
-    state_->lend_task = std::async(std::launch::async, [this] {
-        cuda::sync_setup(stream_.get());
-        state_->prefill_scratch.heap.shrink(state_->prefill_scratch.resident_bytes);
-        if (state_->expert_stream) state_->expert_stream.unmap();
-        const int next = regrow_target_slots();
-        if (next > weights_->moe_cache_live_slots && weights_->map_planes(next, true)) {
-            state_->lend_pending_live = next;
-        }
-    });
-}
-
-void Qwen4Runtime::join_lend_task() {
-    if (!state_->lend_task.valid()) return;
-    const auto t0 = std::chrono::steady_clock::now();
-    bool ok = true;
-    try {
-        state_->lend_task.get();
-    } catch (const std::exception&) {
-        ok = false;
-    }
-    state_->lend_ns[1] += static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0)
-            .count());
-    const LendKind kind = state_->lend_kind;
-    state_->lend_kind = LendKind::none;
-    if (kind == LendKind::borrow) {
-        if (ok) {
-            state_->lent = true;
-            state_->prefill_scratch.full_mapped = true;
-            ++state_->lend_count;
-        } else {
-            undo_borrow();
-        }
-    } else if (kind == LendKind::give_back) {
-        if (state_->lend_pending_live > weights_->moe_cache_live_slots) {
-            weights_->resize_tables(state_->lend_pending_live, stream_.get());
-        }
-        if (!ok) perf::state().note("prefill_lend", "returning lent VRAM to the expert cache failed");
-    }
-}
-
-void Qwen4Runtime::poll_lend_task() {
-    if (state_->lend_task.valid() &&
-        state_->lend_task.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        join_lend_task();
-    }
+    state_->lent = false;
 }
 
 bool Qwen4Runtime::can_use_pruned_unembed() const noexcept {
@@ -1759,10 +1725,12 @@ void Qwen4Runtime::init_pruned_unembed() {
 
 void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
     clear_all_graphs();
-    join_lend_task();
     if (state_->lend_on) {
         (void)borrow_prefill_vram();
+        cuda::sync_setup(stream_.get());
+        weights_->unmap_planes(weights_->moe_cache_live_slots);
         state_->lend_on = false;
+        state_->lent = false;
         weights_->moe_cache_max_slots = weights_->moe_cache_live_slots;
     }
     state_->pruned_unembed.reset();
@@ -1776,23 +1744,19 @@ void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
     init_expert_stream();
     vram_mark("prefill expert ring");
     if (state_->prefill_scratch.resident_bytes < state_->prefill_scratch.full_bytes) {
-        const int prefill_slots = weights_->moe_cache_live_slots;
-        state_->lend_on = true;
-        state_->lent = true;
-        return_prefill_vram();
-        join_lend_task();
-        state_->lend_ns = {};
-        state_->lend_decode_slots = weights_->moe_cache_live_slots;
-        char msg[256];
+        setup_lending();
+        state_->lend_count = 0;
+        char msg[288];
         std::snprintf(msg, sizeof(msg),
-                      "qwen4: prefill slot lending: decode %d slots per layer; prefills of %d+ tokens "
-                      "borrow %.0f MiB scratch + %.0f MiB ring (cache down to ~%d slots)",
-                      weights_->moe_cache_live_slots, k_lend_min_tokens,
+                      "qwen4: prefill slot lending: decode %d slots per layer, prefills of %d+ tokens run "
+                      "with %d; the scratch tail (%.0f MiB) and ring (%.0f MiB) share %zu of the cache's "
+                      "top VMM chunks",
+                      state_->lend_decode_slots, k_lend_min_tokens, state_->lend_prefill_slots,
                       static_cast<double>(state_->prefill_scratch.full_bytes -
                                           state_->prefill_scratch.resident_bytes) / k_mib_bytes,
                       static_cast<double>(state_->expert_stream ? state_->expert_stream.ring_bytes() : 0) /
                           k_mib_bytes,
-                      prefill_slots);
+                      state_->lend_aliased);
         log::info(msg);
         vram_mark("lending: decode layout");
     }

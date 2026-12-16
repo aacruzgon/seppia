@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace seppia::nn {
@@ -46,6 +47,9 @@ class ExpertStream {
     bool mapped() const noexcept { return ring_.mapped_bytes() >= ring_bytes_ && ring_bytes_ > 0; }
     void map();
     void unmap();
+    void map_aliased(std::span<const std::pair<unsigned long long, std::size_t>> chunks, std::size_t& next);
+    void order_after(Stream compute);
+    void order_before(Stream compute);
     int groups() const noexcept { return groups_; }
 
     int capacity(const ExpertSource& src, const weights::Expert& ex, bool is_gate_up) const noexcept;
@@ -59,6 +63,7 @@ class ExpertStream {
     cuda::OwnedStream copy_;
     std::vector<cuda::Event> ready_;
     std::vector<cuda::Event> free_;
+    cuda::Event fence_;
     std::size_t group_bytes_ = 0;
     int groups_ = 0;
     std::uint64_t next_ = 0;

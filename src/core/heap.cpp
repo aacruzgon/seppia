@@ -223,6 +223,7 @@ Heap::Heap(Heap&& other) noexcept
       fallback_noted_(std::exchange(other.fallback_noted_, false)),
       handles_(std::move(other.handles_)),
       chunk_bytes_(std::move(other.chunk_bytes_)),
+      owned_(std::move(other.owned_)),
       slabs_(std::move(other.slabs_)) {}
 
 Heap& Heap::operator=(Heap&& other) noexcept {
@@ -239,6 +240,7 @@ Heap& Heap::operator=(Heap&& other) noexcept {
         fallback_noted_ = std::exchange(other.fallback_noted_, false);
         handles_ = std::move(other.handles_);
         chunk_bytes_ = std::move(other.chunk_bytes_);
+        owned_ = std::move(other.owned_);
         slabs_ = std::move(other.slabs_);
     }
     return *this;
@@ -348,6 +350,7 @@ void Heap::grow(std::size_t target_bytes, std::size_t chunk_bytes) {
             const CUmemGenericAllocationHandle h = map_chunk(base_ + mapped_bytes_, delta, device_);
             handles_.push_back(static_cast<unsigned long long>(h));
             chunk_bytes_.push_back(delta);
+            owned_.push_back(true);
             mapped_bytes_ += delta;
         }
     } catch (...) {
@@ -379,13 +382,47 @@ void Heap::unmap_from(std::size_t keep_chunks, bool is_nothrow) {
         std::size_t cursor = offset;
         for (std::size_t i = keep_chunks; i < handles_.size(); ++i) {
             (void)dl.api.mem_unmap(CUdeviceptr(base_ + cursor), chunk_bytes_[i]);
-            (void)dl.api.mem_release(static_cast<CUmemGenericAllocationHandle>(handles_[i]));
+            if (owned_[i]) (void)dl.api.mem_release(static_cast<CUmemGenericAllocationHandle>(handles_[i]));
             cursor += chunk_bytes_[i];
         }
     }
     handles_.resize(keep_chunks);
     chunk_bytes_.resize(keep_chunks);
+    owned_.resize(keep_chunks);
     mapped_bytes_ = offset;
+}
+
+unsigned long long Heap::grow_shared(std::size_t target_bytes, std::size_t& chunk_bytes) {
+    chunk_bytes = 0;
+    if (is_fallback_ || base_ == 0) return 0;
+    const std::size_t before = handles_.size();
+    grow(target_bytes, 0);
+    if (handles_.size() == before) return 0;
+    chunk_bytes = chunk_bytes_.back();
+    return handles_.back();
+}
+
+void Heap::map_alias(unsigned long long handle, std::size_t bytes) {
+    if (is_fallback_ || base_ == 0) throw std::logic_error("cuda::Heap::map_alias: needs a VMM reservation");
+    if (bytes == 0 || bytes % granularity_bytes_ != 0 || mapped_bytes_ + bytes > reserved_bytes_) {
+        throw std::invalid_argument("cuda::Heap::map_alias: size not granular or past the reservation");
+    }
+    const DriverApi& cu = driver();
+    const CUdeviceptr addr = CUdeviceptr(base_ + mapped_bytes_);
+    check_driver(cu.mem_map(addr, bytes, 0, static_cast<CUmemGenericAllocationHandle>(handle), 0),
+                 "cuMemMap");
+    CUmemAccessDesc access{};
+    access.location = make_prop(device_).location;
+    access.flags = CU_MEM_ACCESS_FLAGS_PROT_READWRITE;
+    const CUresult r = cu.mem_set_access(addr, bytes, &access, 1);
+    if (r != CUDA_SUCCESS) {
+        (void)cu.mem_unmap(addr, bytes);
+        check_driver(r, "cuMemSetAccess");
+    }
+    handles_.push_back(handle);
+    chunk_bytes_.push_back(bytes);
+    owned_.push_back(false);
+    mapped_bytes_ += bytes;
 }
 
 void Heap::trim() { shrink(used_bytes_); }

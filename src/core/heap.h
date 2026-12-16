@@ -27,6 +27,8 @@ class Heap {
     void reserve(std::size_t bytes);
     void grow(std::size_t target_bytes, std::size_t chunk_bytes = 0);
     void shrink(std::size_t target_bytes);
+    unsigned long long grow_shared(std::size_t target_bytes, std::size_t& chunk_bytes);
+    void map_alias(unsigned long long handle, std::size_t bytes);
     void trim();
     void release() noexcept;
 
@@ -66,6 +68,7 @@ class Heap {
     bool fallback_noted_ = false;
     std::vector<unsigned long long> handles_;
     std::vector<std::size_t> chunk_bytes_;
+    std::vector<bool> owned_;
     std::vector<Slab> slabs_;
 };
 

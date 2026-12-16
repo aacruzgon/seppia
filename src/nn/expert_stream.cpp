@@ -81,6 +81,7 @@ ExpertStream ExpertStream::create(std::size_t ring_bytes, int groups) {
     out.ring_.reserve(out.ring_bytes_);
     out.ring_.grow(out.ring_bytes_);
     out.copy_ = cuda::OwnedStream::create();
+    out.fence_ = cuda::Event::create();
     out.ready_.reserve(static_cast<std::size_t>(groups));
     out.free_.reserve(static_cast<std::size_t>(groups));
     for (int g = 0; g < groups; ++g) {
@@ -93,6 +94,26 @@ ExpertStream ExpertStream::create(std::size_t ring_bytes, int groups) {
 }
 
 void ExpertStream::map() { ring_.grow(ring_bytes_); }
+
+void ExpertStream::map_aliased(std::span<const std::pair<unsigned long long, std::size_t>> chunks,
+                               std::size_t& next) {
+    const std::size_t va = math::align_up(ring_bytes_, std::max<std::size_t>(ring_.granularity_bytes(), 1));
+    while (next < chunks.size() && ring_.mapped_bytes() + chunks[next].second <= va) {
+        ring_.map_alias(chunks[next].first, chunks[next].second);
+        ++next;
+    }
+    ring_.grow(ring_bytes_);
+}
+
+void ExpertStream::order_after(Stream compute) {
+    fence_.record(compute);
+    fence_.wait(copy_.get());
+}
+
+void ExpertStream::order_before(Stream compute) {
+    fence_.record(copy_.get());
+    fence_.wait(compute);
+}
 
 void ExpertStream::unmap() {
     cuda::drain_teardown(copy_.get());

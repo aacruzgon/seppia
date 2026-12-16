@@ -2063,7 +2063,6 @@ const float* Qwen4Runtime::run_decode_impl(int m, bool allow_graph, bool record_
                                            HeadMode head_mode, int pruned_top_k,
                                            const kernels::TreeSpec* tree_spec_dev) {
     SEPPIA_CHECK(m >= 1 && m <= k_max_decode_m, "qwen4: decode width out of range");
-    poll_lend_task();
     ensure_kv_capacity(state_->cur_pos + m);
     check_cpu_experts(*state_);
     if (state_->cpu_pool) state_->cpu_pool->arm();
@@ -2692,7 +2691,6 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
             }
         }
     } lend_guard{};
-    join_lend_task();
     bool full_scratch = !state_->lend_on;
     if (state_->lend_on) {
         lend_guard.rt = this;
