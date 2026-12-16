@@ -153,6 +153,15 @@ std::span<const int32_t> ple_history_prev(const std::vector<int32_t>& history,
 
 static_assert(draft::k_suffix_wide_max_tokens + 1 < kv::k_seal_distance_tokens);
 
+int balanced_chunk(int remaining, int cap) noexcept {
+    constexpr int k_chunk_align_tokens = 128;
+    if (remaining <= cap) return remaining;
+    const int chunks = (remaining + cap - 1) / cap;
+    const int even = (remaining + chunks - 1) / chunks;
+    const int aligned = (even + k_chunk_align_tokens - 1) / k_chunk_align_tokens * k_chunk_align_tokens;
+    return std::min(cap, aligned);
+}
+
 }  // namespace
 
 nn::Linear Qwen4Runtime::make_linear(const weights::Dense& w) const noexcept {
@@ -2632,7 +2641,7 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
             }
             return PrefillResult{nullptr, done, true};
         }
-        const int n = std::min(chunk_cap, total - done);
+        const int n = balanced_chunk(total - done, chunk_cap);
         const int pos0 = req.start_pos + done;
         ensure_kv_capacity(pos0 + n);
         if (use_stream && state_->xs_slots_seen != weights_->moe_cache_live_slots) {
@@ -2759,7 +2768,7 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
                 state_->ple_dev_in_use[slot_idx] = true;
                 if (done + n < total) {
                     const int next_done = done + n;
-                    const int next_n = std::min(chunk_cap, total - next_done);
+                    const int next_n = balanced_chunk(total - next_done, chunk_cap);
                     if (wants_ple_async(next_n)) {
                         const int next_slot = state_->ple_ring_slot;
                         state_->ple_ring_slot ^= 1;
