@@ -14,6 +14,11 @@ inline constexpr int k_max_tokens = 8;
 inline constexpr int k_max_gpu_fills = 4;
 inline constexpr uint32_t k_error_timeout = 1u;
 inline constexpr uint32_t k_error_status = 2u;
+inline constexpr int k_error_flags = 0;
+inline constexpr int k_error_timeouts = 1;
+inline constexpr int k_error_bad_status = 2;
+inline constexpr int k_error_first_layer = 3;
+inline constexpr int k_error_words = 4;
 
 inline constexpr uint32_t k_admit_window = 64;
 

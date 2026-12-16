@@ -318,21 +318,63 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
     if (state_ && state_->cpu_pool) report_cpu_experts();
 }
 
+namespace {
+
+struct CpuExpertErrors {
+    uint32_t flags = 0;
+    uint32_t timeouts = 0;
+    uint32_t bad_status = 0;
+    int first_layer = -1;
+};
+
+CpuExpertErrors read_cpu_expert_errors(const State& st) noexcept {
+    namespace ho = kernels::moe::handoff;
+    auto* w = reinterpret_cast<uint32_t*>(static_cast<std::byte*>(st.cpu_mailbox.data()) +
+                                          st.cpu_pool->layout().total_bytes);
+    auto load = [&](int i) { return std::atomic_ref(w[i]).load(std::memory_order_acquire); };
+    return CpuExpertErrors{load(ho::k_error_flags), load(ho::k_error_timeouts),
+                           load(ho::k_error_bad_status),
+                           static_cast<int>(load(ho::k_error_first_layer)) - 1};
+}
+
+}  // namespace
+
+void check_cpu_experts(State& st) {
+    if (!st.cpu_pool) return;
+    const CpuExpertErrors e = read_cpu_expert_errors(st);
+    const uint64_t total = static_cast<uint64_t>(e.timeouts) + e.bad_status;
+    if (total == st.cpu_errors_seen) return;
+    const uint64_t fresh = total - st.cpu_errors_seen;
+    st.cpu_errors_seen = total;
+    char msg[384];
+    std::snprintf(msg, sizeof(msg),
+                  "qwen4: CPU expert pool failed to deliver %llu layer result(s) in this step "
+                  "(%u timeouts, %u bad results so far, first at layer %d); the step's output is "
+                  "missing those experts and is discarded",
+                  static_cast<unsigned long long>(fresh), e.timeouts, e.bad_status, e.first_layer);
+    log::error(msg);
+    perf::state().note("moe_cpu_error", msg);
+    throw std::runtime_error(msg);
+}
+
 void Qwen4Runtime::report_cpu_experts() const noexcept {
-    const auto* err = reinterpret_cast<uint32_t*>(static_cast<std::byte*>(state_->cpu_mailbox.data()) +
-                                                  state_->cpu_pool->layout().total_bytes);
-    const uint32_t error = std::atomic_ref(*const_cast<uint32_t*>(err)).load(std::memory_order_acquire);
+    const CpuExpertErrors e = read_cpu_expert_errors(*state_);
     const kernels::cpu::PoolStats st = state_->cpu_pool->stats();
-    char msg[256];
+    char msg[384];
     std::snprintf(msg, sizeof(msg),
                   "qwen4: CPU experts served %llu layer requests, %llu expert jobs (%.2f per request), "
-                  "pool busy %.1f us per request, %llu rejected, GPU error flags 0x%x",
+                  "pool busy %.1f us per request, %llu late wakes, %llu rejected, %u timeouts, "
+                  "%u bad results",
                   static_cast<unsigned long long>(st.requests), static_cast<unsigned long long>(st.jobs),
                   st.requests ? static_cast<double>(st.jobs) / static_cast<double>(st.requests) : 0.0,
                   st.requests ? static_cast<double>(st.busy_ns) / 1e3 / static_cast<double>(st.requests) : 0.0,
-                  static_cast<unsigned long long>(st.rejected), error);
-    log::info(msg);
-    if (error != 0u) perf::state().note("moe_cpu_error", msg);
+                  static_cast<unsigned long long>(st.late_wakes),
+                  static_cast<unsigned long long>(st.rejected), e.timeouts, e.bad_status);
+    try {
+        log::info(msg);
+        if (e.flags != 0u) perf::state().note("moe_cpu_error", msg);
+    } catch (...) {
+    }
 }
 
 void Qwen4Runtime::init_cpu_experts() {
@@ -371,6 +413,7 @@ void Qwen4Runtime::init_cpu_experts() {
                                                 ex.w13_layout, ex.w2_layout};
     }
     const kernels::cpu::MailboxLayout layout = kernels::cpu::mailbox_layout(model_.hidden);
+    static_assert(kernels::moe::handoff::k_error_words * sizeof(uint32_t) <= kernels::cpu::k_line_bytes);
     auto mailbox = cuda::try_map(layout.total_bytes + kernels::cpu::k_line_bytes);
     if (!mailbox.has_value()) {
         ps.note("moe_cpu_off", "not enough host RAM to pin the CPU expert mailbox");
@@ -1582,6 +1625,7 @@ void Qwen4Runtime::copy_logits_to_host(const float* logits_dev, std::span<float>
                                static_cast<std::size_t>(model_.vocab_size) * sizeof(float),
                                cudaMemcpyDeviceToHost, stream_.get()));
     cuda::sync_download(stream_.get());
+    check_cpu_experts(*state_);
 }
 
 }  // namespace seppia::models::qwen4

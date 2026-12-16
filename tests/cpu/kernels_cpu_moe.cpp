@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 #include <random>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -438,6 +439,52 @@ void test_pool() {
     pool.disarm();
 }
 
+void ring_one(const Model& m, const Producer& p, std::mt19937_64& rng, uint32_t seq) {
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    std::vector<float> x(static_cast<std::size_t>(m.shape.hidden));
+    for (float& v : x) v = nd(rng);
+    kernels::cpu::quantize(x.data(), m.shape.hidden, p.act(0));
+    p.request().layer = 0;
+    p.request().tokens = 1;
+    p.request().jobs = 2;
+    p.jobs()[0] = {2, 0b1u, {0.7f}};
+    p.jobs()[1] = {4, 0b1u, {0.3f}};
+    p.ring(seq);
+    SEPPIA_TEST_CHECK(p.response().status == kernels::cpu::Status::ok);
+    check_against_oracle(m, p, 0, 1, 2);
+}
+
+void test_pool_idle_timing() {
+    std::mt19937_64 rng(23);
+    const Model m(rng);
+    const kernels::cpu::MailboxLayout layout = kernels::cpu::mailbox_layout(m.shape.hidden);
+    const int cpus[2] = {0, 1};
+    {
+        AlignedBytes mailbox(layout.total_bytes);
+        const kernels::cpu::PoolTiming dozy{2'000'000, 5'000'000, 200'000};
+        kernels::cpu::Pool pool(m.shape, m.pool_layers(), cpus, mailbox.ptr, dozy);
+        const Producer p{mailbox.ptr, layout};
+        pool.arm();
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        ring_one(m, p, rng, 1);
+        SEPPIA_TEST_EQ(pool.stats().late_wakes, uint64_t{1});
+        ring_one(m, p, rng, 2);
+        SEPPIA_TEST_EQ(pool.stats().requests, uint64_t{2});
+        pool.disarm();
+    }
+    {
+        AlignedBytes mailbox(layout.total_bytes);
+        const kernels::cpu::PoolTiming graced{2'000'000, 10'000'000'000, 200'000};
+        kernels::cpu::Pool pool(m.shape, m.pool_layers(), cpus, mailbox.ptr, graced);
+        const Producer p{mailbox.ptr, layout};
+        pool.arm();
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        ring_one(m, p, rng, 1);
+        SEPPIA_TEST_EQ(pool.stats().late_wakes, uint64_t{0});
+        pool.disarm();
+    }
+}
+
 void test_rejects_bad_shape() {
     const kernels::cpu::MailboxLayout layout = kernels::cpu::mailbox_layout(512);
     AlignedBytes mailbox(layout.total_bytes);
@@ -454,6 +501,7 @@ int main() {
         test_dot();
         test_tiled();
         test_pool();
+        test_pool_idle_timing();
         test_rejects_bad_shape();
     });
 }
