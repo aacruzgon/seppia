@@ -615,6 +615,7 @@ void wgemm_gate_up_nvfp4(const Expert& expert, const uint8_t* x_codes, const uin
 void wgemm_down_nvfp4(const Expert& expert, const uint8_t* act_codes, const uint8_t* act_scales,
                       const float* act_factors, int tokens, const RouteWork& work,
                       uint16_t* down_bf16, const LaunchPolicy& policy, cudaStream_t stream) {
+    SEPPIA_CHECK(work.combine_acc == nullptr, "moe::wgemm_down_nvfp4: fused combine unsupported");
     run_wgemm_nvfp4<WgemmMode::down>(expert.w2, expert.w2_scale, expert.w2_factor, expert.w2_format,
                                      GateUpLayout::interleaved, expert.w2_layout, act_codes,
                                      act_scales, act_factors, tokens, work, down_bf16, policy,

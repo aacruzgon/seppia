@@ -8,6 +8,7 @@
 #include <cooperative_groups.h>
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -368,6 +369,20 @@ route_generic_kernel(const int32_t* __restrict__ idx, int tokens, int experts, i
     }
 }
 
+__global__ void __launch_bounds__(256)
+combine_fixed_kernel(const unsigned long long* __restrict__ acc, std::size_t pairs,
+                     uint32_t* __restrict__ out) {
+    constexpr float k_inv_scale = 1.0f / k_combine_fixed_scale;
+    const std::size_t stride = static_cast<std::size_t>(gridDim.x) * blockDim.x;
+    for (std::size_t i = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x; i < pairs;
+         i += stride) {
+        const float a = __fmul_rn(__ll2float_rn(static_cast<long long>(acc[2 * i])), k_inv_scale);
+        const float b =
+            __fmul_rn(__ll2float_rn(static_cast<long long>(acc[2 * i + 1])), k_inv_scale);
+        out[i] = pack_bf16x2(a, b);
+    }
+}
+
 __global__ void __launch_bounds__(512)
 combine_vec_top8_kernel(const uint4* __restrict__ down, const float* __restrict__ wts,
                         int row_u4, uint4* __restrict__ out) {
@@ -560,6 +575,20 @@ void route(const int32_t* idx, int tokens, const RouteWork& work, cudaStream_t s
         SEPPIA_CHECK(work.counts != nullptr, "moe::route: generic route requires counts");
         route_generic_kernel<<<1, 256, 0, stream>>>(idx, tokens, s.experts, s.top_k, tr, work);
     }
+    CUDA_CHECK(cudaGetLastError());
+}
+
+void combine_fixed(const unsigned long long* acc, int tokens, uint16_t* out_bf16,
+                   cudaStream_t stream, const Shape& shape) {
+    SEPPIA_CHECK(tokens >= 0 && shape.hidden > 0 && (shape.hidden & 1) == 0,
+                 "moe::combine_fixed: invalid shape");
+    if (tokens == 0) return;
+    SEPPIA_CHECK(acc != nullptr && out_bf16 != nullptr &&
+                     (reinterpret_cast<std::uintptr_t>(out_bf16) & 3u) == 0u,
+                 "moe::combine_fixed: invalid pointer");
+    const std::size_t pairs = static_cast<std::size_t>(tokens) * (shape.hidden / 2);
+    const unsigned grid = static_cast<unsigned>(std::min<std::size_t>((pairs + 255) / 256, 4096));
+    combine_fixed_kernel<<<grid, 256, 0, stream>>>(acc, pairs, reinterpret_cast<uint32_t*>(out_bf16));
     CUDA_CHECK(cudaGetLastError());
 }
 

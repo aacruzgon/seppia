@@ -2673,6 +2673,32 @@ std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, in
     return vram;
 }
 
+void build_expert_sources(Weights& w, int experts) {
+    const auto e = static_cast<std::size_t>(experts);
+    for (LayerWeights& lw : w.layers) {
+        lw.moe.source = nn::ExpertSource{};
+        if (lw.moe.cache.is_backed()) {
+            lw.moe.source = nn::expert_source(lw.moe.cache);
+            continue;
+        }
+        const weights::Expert& ex = lw.moe.experts;
+        const std::array<const void*, kernels::moe::cache::k_max_planes> ptrs{
+            ex.w13, ex.w13_scale, ex.w13_factor, ex.w2, ex.w2_scale, ex.w2_factor};
+        nn::ExpertSource src{};
+        bool ok = ex.w13 != nullptr && ex.w2 != nullptr;
+        for (const void* p : ptrs) {
+            if (p == nullptr || !ok) continue;
+            const std::size_t total = pinned_bytes(w.moe_pinned, p);
+            if (total == 0 || total % e != 0) {
+                ok = false;
+                continue;
+            }
+            src.add(p, p, total / e);
+        }
+        if (ok) lw.moe.source = src;
+    }
+}
+
 void build_caches(Weights& w, const ResidencyPlan& residency, int experts, Stream stream) {
     const moe_host::Plan& plan = residency.plan;
     std::size_t vram = 0;
@@ -3228,6 +3254,7 @@ CheckpointLoad load_checkpoint_weights(const RuntimeConfig& cfg, const ModelConf
         log::info(msg);
     }
     build_caches(*w, residency, experts, stream);
+    build_expert_sources(*w, experts);
     w->heap.trim();
     ld.release_scratch();
 

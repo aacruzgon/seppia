@@ -2422,6 +2422,7 @@ void run_wgemm_bf16(const void* codes, const void* scales, const float* factors,
                       k_val};
 
     if (exp_layout == ExpertLayout::s8tc_16x256) {
+        SEPPIA_CHECK(work.combine_acc == nullptr, tag);
         for_bools(
             [&](auto iq4_c, auto split_c, auto tr32_c) {
                 constexpr ExpertFormat k_f =
@@ -2435,12 +2436,11 @@ void run_wgemm_bf16(const void* codes, const void* scales, const float* factors,
         return;
     }
 
-    const int ne = k_is_up ? (2 * work.shape.inter) : work.shape.hidden;
-    if (delta_gu == nullptr && fmt == ExpertFormat::q6_k && (ne % k_tn) == 0 &&
-        (k_val % 256) == 0) {
+    if (delta_gu == nullptr && wgemm_q6k_bf16_selected(fmt, exp_layout, k_is_up, work.shape)) {
         launch_wgemm_q6k_bf16<k_mode, k_softcap>(split, tr, grid, stream, g);
         return;
     }
+    SEPPIA_CHECK(work.combine_acc == nullptr, tag);
 
     dispatch_expert_format(fmt, [&](auto fmt_tag) {
         if constexpr (k_k == 0 || (k_k % expert_block_qk(std::decay_t<decltype(fmt_tag)>::value)) == 0) {
@@ -2715,6 +2715,14 @@ void wgemm_down(const Expert& expert, const uint16_t* act_bf16, int tokens,
     });
 }
 
+bool wgemm_q6k_bf16_selected(ExpertFormat format, ExpertLayout layout, bool is_up,
+                             const Shape& shape) noexcept {
+    const int ne = is_up ? (2 * shape.inter) : shape.hidden;
+    const int k = is_up ? shape.hidden : shape.inter;
+    return format == ExpertFormat::q6_k && layout != ExpertLayout::s8tc_16x256 && ne > 0 &&
+           k > 0 && (ne % k_tn) == 0 && (k % 256) == 0;
+}
+
 bool wgemm_fp8_supported(ExpertFormat format, GateUpLayout layout, bool is_up,
                          const LaunchPolicy& policy, const Shape& shape) noexcept {
     if (!policy.has_fp8) return false;
@@ -2760,6 +2768,7 @@ void wgemm_gate_up_fp8(const Expert& expert, const uint8_t* x_fp8, const float* 
 void wgemm_down_fp8(const Expert& expert, const uint8_t* act_fp8, const float* act_scales,
                     int tokens, const RouteWork& work, uint16_t* down_bf16,
                     const LaunchPolicy& policy, cudaStream_t stream) {
+    SEPPIA_CHECK(work.combine_acc == nullptr, "moe::wgemm_down_fp8: fused combine unsupported");
     SEPPIA_CHECK(expert.w2_layout == ExpertLayout::row_major,
                  "moe::wgemm_down_fp8: unsupported expert layout");
     dispatch_wgemm_shape<WgemmMode::down>(work.shape, [&](auto h_c, auto i_c, auto soft_c) {
@@ -2808,6 +2817,7 @@ void wgemm_gate_up_int8(const Expert& expert, const int8_t* x_i8, const float* x
 void wgemm_down_int8(const Expert& expert, const int8_t* act_i8, const float* act_scales,
                      int tokens, const RouteWork& work, uint16_t* down_bf16,
                      const LaunchPolicy& policy, cudaStream_t stream) {
+    SEPPIA_CHECK(work.combine_acc == nullptr, "moe::wgemm_down_int8: fused combine unsupported");
     SEPPIA_CHECK(expert.w2_layout == ExpertLayout::row_major,
                  "moe::wgemm_down_int8: unsupported expert layout");
     dispatch_wgemm_shape<WgemmMode::down>(work.shape, [&](auto h_c, auto i_c, auto soft_c) {

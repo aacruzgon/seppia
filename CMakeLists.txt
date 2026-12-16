@@ -439,6 +439,7 @@ if(SEPPIA_ENABLE_CUDA)
   seppia_static_library(seppia_nn
     src/nn/attn.cpp
     src/nn/embedding.cpp
+    src/nn/expert_stream.cpp
     src/nn/head.cpp
     src/nn/linear.cpp
     src/nn/mlp.cpp
@@ -761,6 +762,7 @@ if(SEPPIA_BUILD_TESTS)
     seppia_add_test(l1 model_reuse tests/l1/model_reuse.cpp seppia_engine_cuda)
     seppia_add_test(l1 model_decode_graph tests/l1/model_decode_graph.cpp seppia_engine_cuda)
     seppia_add_test(l1 model_prefill tests/l1/model_prefill.cpp seppia_engine_cuda)
+    seppia_add_test(l1 model_prefill_stream tests/l1/model_prefill_stream.cpp seppia_engine_cuda)
     seppia_add_test(l1 model_drafter tests/l1/model_drafter.cpp seppia_engine_cuda)
     seppia_add_test(l1 model_vision tests/l1/model_vision.cpp seppia_engine_cuda seppia_image)
   endif()

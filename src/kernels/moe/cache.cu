@@ -503,20 +503,28 @@ void split_tiles(const Table& t, const RouteWork& work, TileDesc* hit_tiles, int
     CUDA_CHECK(cudaGetLastError());
 }
 
-void stage_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
-                 const int32_t* miss_experts, const int32_t* miss_exp_n, int start, int cap,
-                 TileDesc* out_tiles, int32_t* out_n, int32_t* batch_count,
-                 const StagePlanes& stage, int sms, cudaStream_t stream) {
+void select_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
+                  const int32_t* miss_experts, const int32_t* miss_exp_n, int start, int cap,
+                  TileDesc* out_tiles, int32_t* out_n, int32_t* batch_count, cudaStream_t stream) {
     SEPPIA_CHECK(experts > 0 && experts <= k_max_experts && cap > 0 && start >= 0 &&
                      miss_tiles != nullptr && miss_n != nullptr && miss_experts != nullptr &&
                      miss_exp_n != nullptr && out_tiles != nullptr && out_n != nullptr &&
-                     batch_count != nullptr && stage.plane_count >= 0 &&
-                     stage.plane_count <= k_max_stage_planes,
-                 "moe::cache::stage_batch: invalid input");
+                     batch_count != nullptr,
+                 "moe::cache::select_batch: invalid input");
     stage_select_kernel<<<1, block_threads(experts), 0, stream>>>(
         experts, miss_tiles, miss_n, miss_experts, miss_exp_n, start, cap, out_tiles, out_n,
         batch_count);
     CUDA_CHECK(cudaGetLastError());
+}
+
+void stage_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
+                 const int32_t* miss_experts, const int32_t* miss_exp_n, int start, int cap,
+                 TileDesc* out_tiles, int32_t* out_n, int32_t* batch_count,
+                 const StagePlanes& stage, int sms, cudaStream_t stream) {
+    SEPPIA_CHECK(stage.plane_count >= 0 && stage.plane_count <= k_max_stage_planes,
+                 "moe::cache::stage_batch: invalid input");
+    select_batch(experts, miss_tiles, miss_n, miss_experts, miss_exp_n, start, cap, out_tiles,
+                 out_n, batch_count, stream);
     const unsigned grid = static_cast<unsigned>((sms > 0 && sms < k_fill_max_blocks) ? sms : k_fill_max_blocks);
     stage_fill_kernel<<<grid, k_fill_threads, 0, stream>>>(stage, miss_experts, start, batch_count);
     CUDA_CHECK(cudaGetLastError());

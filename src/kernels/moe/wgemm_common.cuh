@@ -102,6 +102,23 @@ __device__ __forceinline__ void flush_wgemm_smem_epilogue(const uint16_t* epi, i
     } else {
         (void)inter;
         const int c8 = (tid & 15) * 8;
+        if (w.combine_acc != nullptr) {
+            const int top_k = w.shape.top_k;
+            for (int r = tid >> 4; r < n; r += 16) {
+                const int dst = w.pair_dst[pb + r];
+                const float wt = __ldg(w.combine_wts + dst);
+                const uint16_t* src = epi + r * epi_stride + c8;
+                unsigned long long* acc = w.combine_acc +
+                                          static_cast<std::size_t>(dst / top_k) * hidden + n0 + c8;
+#pragma unroll
+                for (int j = 0; j < 8; ++j) {
+                    const float v = __fmul_rn(__uint_as_float(static_cast<uint32_t>(src[j]) << 16), wt);
+                    atomicAdd(acc + j, static_cast<unsigned long long>(
+                                           __float2ll_rn(__fmul_rn(v, k_combine_fixed_scale))));
+                }
+            }
+            return;
+        }
         for (int r = tid >> 4; r < n; r += 16) {
             const int dst = w.pair_dst[pb + r];
             const uint4 v = *reinterpret_cast<const uint4*>(epi + r * epi_stride + c8);

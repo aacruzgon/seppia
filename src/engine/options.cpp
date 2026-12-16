@@ -330,6 +330,16 @@ Options options_from_env(Options base) {
     if (const std::string v = env::str("SEPPIA_CPU_EXPERT_FILLS"); !v.empty()) {
         base.cpu_expert_gpu_fills = parse_expert_fills("SEPPIA_CPU_EXPERT_FILLS", v);
     }
+    if (const std::string v = env::str("SEPPIA_PREFILL_RING_MB"); !v.empty()) {
+        base.prefill_ring_bytes =
+            parse_auto_off_mib_bytes("SEPPIA_PREFILL_RING_MB", v, "empty prefill ring size");
+    }
+    if (!env::str("SEPPIA_PREFILL_FUSED_COMBINE").empty()) {
+        base.prefill_fused_combine = parse_env_bool("SEPPIA_PREFILL_FUSED_COMBINE");
+    }
+    if (const std::string v = env::str("SEPPIA_PREFILL_RING_GROUPS"); !v.empty()) {
+        base.prefill_ring_groups = parse::number<int>("SEPPIA_PREFILL_RING_GROUPS", v, v);
+    }
     if (const std::string v = env::str("SEPPIA_LAYER_POLICY"); !v.empty()) {
         auto saved_dir = base.weight_overrides.quant_override_dir;
         base.weight_overrides = weights::parse_overrides(v);
