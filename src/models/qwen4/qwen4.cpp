@@ -1363,7 +1363,6 @@ bool Qwen4Runtime::expert_stream_wanted() const noexcept {
 }
 
 void Qwen4Runtime::init_expert_stream() {
-    if (state_->expert_stream || !expert_stream_wanted()) return;
     constexpr std::size_t k_min_ring_group_bytes = std::size_t{8} << 20;
     const std::size_t want_bytes = cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes);
     const int groups = cfg_.prefill_ring_groups > 0 ? cfg_.prefill_ring_groups : k_default_ring_groups;
@@ -1374,6 +1373,11 @@ void Qwen4Runtime::init_expert_stream() {
         free_bytes > k_kv_grow_headroom_bytes ? free_bytes - k_kv_grow_headroom_bytes : 0;
     const std::size_t step_bytes = static_cast<std::size_t>(groups) << 20;
     const std::size_t ring_bytes = std::min(want_bytes, avail_bytes) / step_bytes * step_bytes;
+    if (!state_->expert_stream) {
+        const std::size_t lend_want = want_bytes > 0 ? want_bytes : k_default_ring_bytes;
+        state_->lend_ring_bytes = std::min(lend_want, avail_bytes) / step_bytes * step_bytes;
+    }
+    if (state_->expert_stream || !expert_stream_wanted()) return;
     if (ring_bytes < static_cast<std::size_t>(groups) * k_min_ring_group_bytes) {
         log::info("qwen4: prefill expert stream off: not enough free VRAM for the ring");
         perf::state().note("prefill_stream", "expert stream ring does not fit: serial staging");
@@ -1604,8 +1608,7 @@ bool Qwen4Runtime::borrow_prefill_vram() {
     const auto t0 = std::chrono::steady_clock::now();
     LendScratch& sc = state_->prefill_scratch;
     const bool ring = static_cast<bool>(state_->expert_stream) && !state_->expert_stream.mapped();
-    const std::size_t need =
-        heap_grow_delta(sc.heap, sc.full_bytes) + (ring ? state_->expert_stream.ring_bytes() : 0);
+    const std::size_t need = heap_grow_delta(sc.heap, sc.full_bytes) + state_->lend_ring_bytes;
     std::size_t free_bytes = 0;
     std::size_t total_bytes = 0;
     CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));

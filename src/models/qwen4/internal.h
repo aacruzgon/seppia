@@ -390,6 +390,7 @@ struct State {
     uint64_t lend_borrow_ns = 0;
     uint64_t lend_return_ns = 0;
     std::array<uint64_t, 2> lend_ns{};
+    std::size_t lend_ring_bytes = 0;
     int lend_decode_slots = 0;
     int prefill_chunk_cap = 0;
 
