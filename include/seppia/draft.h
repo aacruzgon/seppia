@@ -48,6 +48,8 @@ struct Settings {
     std::optional<std::filesystem::path> suffix_corpus_path;
     int max_tokens = 7;
     bool max_tokens_explicit = false;
+    std::optional<float> step_cost_ratio;
+    std::optional<bool> tree_verify;
     weights::DenseFormat weight_format = weights::DenseFormat::bf16;
     std::optional<bool> host_codebooks;
     bool has_dflash2_suffix = true;

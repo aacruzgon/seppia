@@ -1149,7 +1149,8 @@ DFlash2::DFlash2(const draft::Settings& settings, const gpu::Facts& facts, bool 
                           : 0.0f),
       step_cost_ratio_((settings.min_confidence_explicit && settings.min_confidence <= 0.0f)
                            ? 0.0f
-                           : k_default_step_cost_ratio),
+                           : settings.step_cost_ratio.value_or(k_default_step_cost_ratio)),
+      tree_allowed_(settings.tree_verify.value_or(true)),
       c0_ratio_(k_default_c0_ratio),
       last_stream_(stream) {
     const std::filesystem::path dir = resolve_dflash2_path(settings, model_path);

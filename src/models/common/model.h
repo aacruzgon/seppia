@@ -127,6 +127,7 @@ class ModelRuntime {
     virtual std::span<const int> verify_widths() const noexcept = 0;
 
     virtual draft::SharedWeights shared_drafter_weights() const noexcept = 0;
+    virtual std::optional<float> spec_step_cost_hint() const noexcept { return std::nullopt; }
     virtual std::unique_ptr<draft::Drafter> make_native_drafter(
         draft::Kind, const draft::Settings&, int) {
         return nullptr;

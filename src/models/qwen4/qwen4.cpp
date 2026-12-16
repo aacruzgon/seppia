@@ -37,6 +37,7 @@ constexpr int k_min_vram_clamped_chunk = 2048;
 constexpr int k_clamp_grid_tokens = 512;
 constexpr int k_stream_auto_chunk_tokens = 8192;
 constexpr int k_planned_prefill_chunk_tokens = 4096;
+constexpr float k_cpu_expert_draft_step_cost = 0.3f;
 constexpr std::size_t k_default_ring_bytes = std::size_t{512} << 20;
 constexpr int k_default_ring_groups = 4;
 constexpr int k_ring_group_experts = 16;
@@ -491,6 +492,11 @@ draft::SharedWeights Qwen4Runtime::shared_drafter_weights() const noexcept {
         sw.embed_on_host = weights_->embed_on_host;
     }
     return sw;
+}
+
+std::optional<float> Qwen4Runtime::spec_step_cost_hint() const noexcept {
+    if (cfg_.cpu_expert_cores.empty()) return std::nullopt;
+    return k_cpu_expert_draft_step_cost;
 }
 
 bool Qwen4Runtime::has_native_mtp() const noexcept {

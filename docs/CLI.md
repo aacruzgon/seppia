@@ -373,6 +373,8 @@ All CLI flags take precedence over environment variables. Engine environment var
 | `SEPPIA_SUFFIX_CORPUS` | `--suffix-corpus` | — | Tier-2 suffix corpus `.bin` path (also inspected by `seppia doctor`) |
 | `SEPPIA_MIN_CONFIDENCE` | `--min-confidence` | `0.8` | Minimum draft token probability threshold in `[0, 1]` |
 | `SEPPIA_DRAFT_TOKENS` | `--draft-tokens` | `7` | Maximum speculative draft tokens per round in `[1, 16]` |
+| `SEPPIA_DRAFT_STEP_COST` | — | `0.095` *(`0.3` with `--cpu-experts`)* | DFlash2 adaptive draft length: cost of each extra verified draft token as a fraction of a one-token verify round, in `[0, 4]` (higher drafts fewer tokens) |
+| `SEPPIA_DRAFT_TREE` | — | `on` *(`off` with `--cpu-experts`)* | Boolean; allow DFlash2 tree verify (8 nodes per round, only at `--draft-tokens 7`). With experts on the CPU each extra verified token costs expert reads from DRAM, so a short adaptive chain verifies faster |
 | `SEPPIA_DFLASH2_VOCAB` | — | `0` (auto) | Integer override for `DFlash2` draft unembedding vocabulary rows (clamped to `[selector_top_k, valid_vocab]`) |
 | `SEPPIA_DFLASH2_HOST_CODEBOOKS` | — | `1` (on) | Boolean; place `DFlash2` selector codebooks in pinned host RAM via zero-copy UVA (`1` = host RAM with automatic VRAM fallback, `0` = VRAM) |
 | `SEPPIA_MTP_TAU` | `--min-confidence` | `0.65` | Float fallback confidence cutoff for Qwen4 Native MTP when `--min-confidence` / `SEPPIA_MIN_CONFIDENCE` is not explicitly set |
