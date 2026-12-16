@@ -1659,6 +1659,29 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 rcall.extra_row_out_bf16 = shared_gate.data;
             }
             if (fork_shared) state_->fork_event.record(main_stream);
+            const int moe_layer = cpu_moe ? static_cast<int>(&lw - weights_->layers.data()) : -1;
+            const LayerWeights* const next_lw =
+                (cpu_moe && state_->cpu_channel.prefetch > 0 && moe_layer + 1 < model_.num_layers)
+                    ? &weights_->layers[static_cast<std::size_t>(moe_layer + 1)]
+                    : nullptr;
+            const bool prefetch_next = next_lw != nullptr && next_lw->moe.cache.active();
+            if (prefetch_next) {
+                const cudaStream_t ps = state_->cpu_pf_stream.get();
+                state_->cpu_pf_fork.record(main_stream);
+                state_->cpu_pf_fork.wait(ps);
+                kernels::dense::Router pcall = rcall;
+                pcall.w_bf16 = next_lw->moe.router_w;
+                pcall.idx = state_->cpu_pf_idx;
+                pcall.wts = state_->cpu_pf_wts;
+                pcall.workspace = state_->cpu_pf_ws;
+                pcall.extra_row_w_bf16 = nullptr;
+                pcall.extra_row_out_bf16 = nullptr;
+                kernels::dense::router(pcall, cfg_.facts, cfg_.profile.precision.paths, ps);
+                state_->cpu_pf_xread.record(ps);
+                kernels::moe::handoff::prefetch(next_lw->moe.cache, state_->cpu_pf_idx,
+                                                state_->cpu_pf_wts, tokens, shape.top_k,
+                                                state_->cpu_channel.prefetch, ps);
+            }
             kernels::dense::router(rcall, cfg_.facts, cfg_.profile.precision.paths, c.stream);
             if (state_->route_trace_cap > 0) {
                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
@@ -1670,6 +1693,10 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
             }
             if (cpu_moe) {
                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
+                if (state_->cpu_pf_layer == layer) {
+                    state_->cpu_pf_done.wait(c.stream);
+                    state_->cpu_pf_layer = -1;
+                }
                 kernels::moe::handoff::publish(cache, layer, top_idx.data, top_wts.data,
                                                reinterpret_cast<const uint16_t*>(x.data), tokens,
                                                shape.top_k, slot_idx.data, gpu_wts.data,
@@ -1734,6 +1761,15 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 if (cpu_moe) {
                     kernels::moe::handoff::collect(state_->cpu_channel, tokens, moe_acc.data,
                                                    static_cast<std::size_t>(hidden), c.stream);
+                }
+                if (prefetch_next) {
+                    const cudaStream_t ps = state_->cpu_pf_stream.get();
+                    state_->cpu_pf_xread.wait(c.stream);
+                    state_->cpu_pf_go.record(c.stream);
+                    state_->cpu_pf_go.wait(ps);
+                    kernels::moe::cache::fill(next_lw->moe.cache, k_cpu_fill_blocks, ps);
+                    state_->cpu_pf_done.record(ps);
+                    state_->cpu_pf_layer = moe_layer + 1;
                 }
             }
             if (fork_shared) {
@@ -1950,6 +1986,10 @@ void Qwen4Runtime::emit_decode_full(nn::Ctx& c, int m, bool deferred_commit, boo
         state_->cpu_fill_join.record(state_->cpu_fill_stream.get());
         state_->cpu_fill_join.wait(c.stream);
         state_->cpu_fill_pending = false;
+    }
+    if (state_->cpu_pf_layer >= 0 && !c.is_measuring()) {
+        state_->cpu_pf_done.wait(c.stream);
+        state_->cpu_pf_layer = -1;
     }
     if (!c.is_measuring()) {
         seal_step_all_layers(m, c.stream);

@@ -372,6 +372,16 @@ struct State {
     cuda::Event cpu_fill_fork;
     cuda::Event cpu_fill_join;
     cuda::Event cpu_fill_done;
+    cuda::OwnedStream cpu_pf_stream;
+    cuda::DeviceBuffer cpu_pf_buf;
+    int32_t* cpu_pf_idx = nullptr;
+    float* cpu_pf_wts = nullptr;
+    kernels::dense::Workspace cpu_pf_ws{};
+    cuda::Event cpu_pf_fork;
+    cuda::Event cpu_pf_xread;
+    cuda::Event cpu_pf_go;
+    cuda::Event cpu_pf_done;
+    int cpu_pf_layer = -1;
     kernels::moe::handoff::Channel cpu_channel{};
     bool cpu_fill_pending = false;
     uint64_t cpu_errors_seen = 0;

@@ -260,6 +260,56 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     }
 }
 
+__global__ void __launch_bounds__(k_threads)
+prefetch_kernel(cache::Table t, const int32_t* __restrict__ idx, const float* __restrict__ wts, int n,
+                int max_fills) {
+    __shared__ float score[k_max_experts];
+    __shared__ unsigned long long warp_min[k_threads / 32];
+    const int tid = static_cast<int>(threadIdx.x);
+    const int lane = tid & 31;
+    const int warp = tid >> 5;
+    const uint32_t clock = t.ctl[0] + 1u;
+    const int live = static_cast<int>(t.ctl[3]);
+    if (tid < t.experts) score[tid] = 0.0f;
+    __syncthreads();
+    if (tid < n) {
+        const int e = idx[tid];
+        atomicAdd(&score[e], fmaxf(wts[tid], 1e-20f));
+        const int slot = t.expert_slot[e];
+        if (slot >= 0) t.slot_stamp[slot] = clock;
+    }
+    __syncthreads();
+    bool cand = tid < t.experts && score[tid] > 0.0f && t.expert_slot[tid] < 0;
+    int fills = 0;
+    for (; fills < max_fills; ++fills) {
+        unsigned long long ck = ~0ull;
+        if (cand) {
+            ck = (static_cast<unsigned long long>(0xffffffffu - __float_as_uint(score[tid])) << 32) |
+                 static_cast<unsigned>(tid);
+        }
+        ck = block_min_u64(ck, warp_min, lane, warp);
+        const unsigned long long vk = block_min_u64(victim_key(t, tid, live, clock), warp_min, lane, warp);
+        if (ck == ~0ull || vk == ~0ull) break;
+        const int e = static_cast<int>(ck & 0xffffffffu);
+        if (tid == 0) {
+            const int v = static_cast<int>(vk & 0xffffffffu);
+            const int old = t.slot_expert[v];
+            if (old >= 0) t.expert_slot[old] = -1;
+            t.expert_slot[e] = v;
+            t.slot_expert[v] = e;
+            t.slot_stamp[v] = clock;
+            t.job_slot[fills] = v;
+            t.job_expert[fills] = e;
+        }
+        if (tid == e) cand = false;
+        __syncthreads();
+    }
+    if (tid == 0) {
+        t.ctl[2] = static_cast<uint32_t>(fills);
+        t.stats->prefetch_jobs += static_cast<unsigned long long>(fills);
+    }
+}
+
 __device__ void note_error(uint32_t* error, uint32_t flag, int counter, int layer) {
     st_release_sys(error + counter, ld_relaxed_sys(error + counter) + 1u);
     if (ld_relaxed_sys(error + k_error_first_layer) == 0u) {
@@ -336,6 +386,16 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
     publish_kernel<<<1, k_threads, 0, stream>>>(t, layer, top_idx, top_wts, x_bf16, tokens, top_k,
                                                 gpu_idx, gpu_wts, split_idx, ch.mailbox, ch.ctl, ch.miss_stamp,
                                                 ch.hidden, ch.promote, ch.gpu_fills);
+    CUDA_CHECK(cudaGetLastError());
+}
+
+void prefetch(const cache::Table& t, const int32_t* pred_idx, const float* pred_wts, int tokens,
+              int top_k, int max_fills, cudaStream_t stream) {
+    SEPPIA_CHECK(pred_idx != nullptr && pred_wts != nullptr && t.expert_slot != nullptr &&
+                     t.experts <= k_max_experts && t.slots <= k_threads && tokens >= 1 &&
+                     tokens * top_k <= k_threads && max_fills >= 0 && max_fills <= k_max_gpu_fills,
+                 "moe::handoff::prefetch: invalid input");
+    prefetch_kernel<<<1, k_threads, 0, stream>>>(t, pred_idx, pred_wts, tokens * top_k, max_fills);
     CUDA_CHECK(cudaGetLastError());
 }
 

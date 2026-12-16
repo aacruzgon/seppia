@@ -64,6 +64,7 @@ __device__ __forceinline__ int block_rank(bool flag, int* warp_base, int& total)
     return rank;
 }
 
+template <bool k_stream_store>
 __device__ __forceinline__ void copy_plane_jobs(const Plane& pl, std::size_t jobs,
                                                 const int32_t* __restrict__ job_expert,
                                                 const int32_t* __restrict__ job_slot) {
@@ -89,7 +90,13 @@ __device__ __forceinline__ void copy_plane_jobs(const Plane& pl, std::size_t job
 #pragma unroll
             for (int u = 0; u < k_fill_unroll; ++u) {
                 const std::size_t v = v0 + static_cast<std::size_t>(u) * k_fill_threads;
-                if (v < vec) dst[v] = r[u];
+                if (v < vec) {
+                    if constexpr (k_stream_store) {
+                        __stcs(dst + v, r[u]);
+                    } else {
+                        dst[v] = r[u];
+                    }
+                }
             }
         }
     } else {
@@ -386,7 +393,7 @@ __global__ void __launch_bounds__(k_fill_threads) fill_kernel(Table t) {
     const std::size_t jobs = t.ctl[2];
     if (jobs == 0) return;
     for (int p = 0; p < t.plane_count; ++p) {
-        copy_plane_jobs(t.planes[p], jobs, t.job_expert, t.job_slot);
+        copy_plane_jobs<true>(t.planes[p], jobs, t.job_expert, t.job_slot);
     }
 }
 
@@ -398,7 +405,7 @@ stage_fill_kernel(StagePlanes stage, const int32_t* __restrict__ miss_experts, i
 #pragma unroll
     for (int p = 0; p < k_max_stage_planes; ++p) {
         if (p < stage.plane_count) {
-            copy_plane_jobs(stage.planes[p], jobs, miss_experts + start, nullptr);
+            copy_plane_jobs<false>(stage.planes[p], jobs, miss_experts + start, nullptr);
         }
     }
 }

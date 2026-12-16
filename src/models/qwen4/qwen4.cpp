@@ -98,15 +98,17 @@ void report_cache(const Weights& w, Stream stream) noexcept {
         sum.hits += s.hits;
         sum.misses += s.misses;
         sum.fill_jobs += s.fill_jobs;
+        sum.prefetch_jobs += s.prefetch_jobs;
         ++layers;
     }
     const unsigned long long loads = sum.hits + sum.misses;
     if (layers == 0 || loads == 0) return;
     char msg[192];
     std::snprintf(msg, sizeof(msg),
-                  "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, %d layers)",
+                  "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, "
+                  "%llu prefetches, %d layers)",
                   100.0 * static_cast<double>(sum.hits) / static_cast<double>(loads), sum.hits,
-                  sum.misses, sum.fill_jobs, layers);
+                  sum.misses, sum.fill_jobs, sum.prefetch_jobs, layers);
     try {
         log::info(msg);
     } catch (...) {
@@ -438,6 +440,28 @@ void Qwen4Runtime::init_cpu_experts() {
     state_->cpu_fill_fork = cuda::Event::create();
     state_->cpu_fill_join = cuda::Event::create();
     state_->cpu_fill_done = cuda::Event::create();
+    if (cfg_.cpu_expert_prefetch > 0) {
+        const kernels::dense::WorkspaceBytes rwb = kernels::dense::workspace_bytes(
+            cfg_.facts, cfg_.profile.precision.paths, k_max_decode_m, model_.experts);
+        const std::size_t sel = math::align_up(
+            static_cast<std::size_t>(k_max_decode_m) * nn::moe_shape(model_).top_k * sizeof(int32_t),
+            k_align_bytes);
+        const std::size_t scr = math::align_up(rwb.scratch_bytes, k_align_bytes);
+        state_->cpu_pf_buf = cuda::DeviceBuffer(2 * sel + scr + rwb.counter_bytes);
+        state_->cpu_pf_buf.zero_async(stream_.get());
+        auto* base = static_cast<std::byte*>(state_->cpu_pf_buf.data());
+        state_->cpu_pf_idx = reinterpret_cast<int32_t*>(base);
+        state_->cpu_pf_wts = reinterpret_cast<float*>(base + sel);
+        state_->cpu_pf_ws = kernels::dense::Workspace{
+            rwb.scratch_bytes > 0 ? base + 2 * sel : nullptr, rwb.scratch_bytes,
+            rwb.counter_bytes > 0 ? reinterpret_cast<uint32_t*>(base + 2 * sel + scr) : nullptr,
+            rwb.counter_bytes};
+        state_->cpu_pf_stream = cuda::OwnedStream::create(false);
+        state_->cpu_pf_fork = cuda::Event::create();
+        state_->cpu_pf_xread = cuda::Event::create();
+        state_->cpu_pf_go = cuda::Event::create();
+        state_->cpu_pf_done = cuda::Event::create();
+    }
     cuda::sync_setup(stream_.get());
     state_->cpu_pool = std::make_unique<kernels::cpu::Pool>(
         kernels::cpu::PoolShape{model_.hidden, model_.inter_size, model_.experts}, std::move(layers),
@@ -451,13 +475,15 @@ void Qwen4Runtime::init_cpu_experts() {
     ch.hidden = model_.hidden;
     ch.experts = model_.experts;
     ch.gpu_fills = cfg_.cpu_expert_gpu_fills;
-    ch.promote = ch.gpu_fills == 0;
+    ch.prefetch = cfg_.cpu_expert_prefetch;
+    ch.promote = ch.gpu_fills == 0 && ch.prefetch == 0;
     state_->cpu_channel = ch;
     char msg[192];
     std::snprintf(msg, sizeof(msg),
-                  "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills per layer",
+                  "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills and %d "
+                  "next-layer prefetches per layer",
                   state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers,
-                  ch.gpu_fills);
+                  ch.gpu_fills, ch.prefetch);
     log::info(msg);
 }
 

@@ -334,6 +334,9 @@ Options options_from_env(Options base) {
         base.prefill_ring_bytes =
             parse_auto_off_mib_bytes("SEPPIA_PREFILL_RING_MB", v, "empty prefill ring size");
     }
+    if (const std::string v = env::str("SEPPIA_CPU_EXPERT_PREFETCH"); !v.empty()) {
+        base.cpu_expert_prefetch = parse_expert_fills("SEPPIA_CPU_EXPERT_PREFETCH", v);
+    }
     if (!env::str("SEPPIA_CPU_EXPERT_FILL_OVERLAP").empty()) {
         base.cpu_expert_fill_overlap = parse_env_bool("SEPPIA_CPU_EXPERT_FILL_OVERLAP");
     }

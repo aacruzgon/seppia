@@ -31,6 +31,7 @@ struct Channel {
     int experts = 0;
     bool promote = true;
     int gpu_fills = 0;
+    int prefetch = 0;
     long long timeout_ns = 2000000000LL;
 
     bool active() const noexcept { return mailbox != nullptr && ctl != nullptr; }
@@ -41,6 +42,9 @@ std::size_t miss_stamp_bytes(int layers, int experts) noexcept;
 void publish(const cache::Table& t, int layer, const int32_t* top_idx, const float* top_wts,
              const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
              int32_t* split_idx, const Channel& ch, cudaStream_t stream);
+
+void prefetch(const cache::Table& t, const int32_t* pred_idx, const float* pred_wts, int tokens,
+              int top_k, int max_fills, cudaStream_t stream);
 
 void collect(const Channel& ch, int tokens, float* rows, std::size_t row_stride_elems,
              cudaStream_t stream);
