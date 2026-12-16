@@ -211,7 +211,7 @@ struct Options {
     std::size_t vram_budget_bytes = 0;
     std::optional<std::size_t> moe_host_bytes;
     std::vector<int> cpu_expert_cores;
-    int cpu_expert_gpu_fills = 0;
+    int cpu_expert_gpu_fills = 2;
     gpu::Preset preset = gpu::Preset::auto_pick;
     gpu::Overrides overrides{};
     weights::LayerOverrides weight_overrides{};

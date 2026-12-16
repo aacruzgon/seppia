@@ -525,7 +525,7 @@ void add_engine_flags(ArgParser& ap, EngineFlags& f) {
                        &f.cpu_experts);
     ap.advanced_option("--cpu-expert-fills", "N",
                        "with --cpu-experts: up to N non-resident experts per layer copied to VRAM over "
-                       "PCIe while the CPU computes the rest, at least one (0-4, default 0)",
+                       "PCIe while the CPU computes the rest, at least one (0-4, default 2)",
                        &f.cpu_expert_fills);
     ap.advanced_option("--min-confidence", "F",
                        "minimum draft token probability threshold [0, 1] (0 disables adaptive cutoff)",
