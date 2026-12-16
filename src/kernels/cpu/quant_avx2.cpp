@@ -386,6 +386,7 @@ void dot_avx2(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* 
 void dot_tile_avx2(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
                    int tokens, float* out) noexcept {
     constexpr int k_tile_pass_tokens = 2;
+    if (fmt != ExpertFormat::q4_k && fmt != ExpertFormat::iq4_xs) return;
     const bool iq4 = fmt == ExpertFormat::iq4_xs;
     const int blocks = cols / k_block_elems;
     float part[k_tile_rows * k_tile_pass_tokens];

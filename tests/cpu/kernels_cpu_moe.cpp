@@ -145,6 +145,14 @@ void test_quantize() {
         SEPPIA_TEST_CHECK(std::memcmp(a.data(), b.data(), sizeof(BlockQ8K) * a.size()) == 0);
     }
     SEPPIA_TEST_EQ(a[2].d, 0.0f);
+    for (const BlockQ8K& blk : a) {
+        for (int8_t q : blk.qs) SEPPIA_TEST_CHECK(q != -128);
+    }
+    if (kernels::cpu::has_avx2()) {
+        for (const BlockQ8K& blk : b) {
+            for (int8_t q : blk.qs) SEPPIA_TEST_CHECK(q != -128);
+        }
+    }
     for (int blk = 0; blk < 4; ++blk) {
         for (int g = 0; g < 16; ++g) {
             int s = 0;
@@ -227,10 +235,9 @@ void tile_q4k(const std::byte* rows, std::byte* tiled, int n_rows, int cols) {
 }
 
 template <ExpertFormat k_fmt>
-void test_tiled_fmt() {
+void test_tiled_fmt(int cols) {
     std::mt19937_64 rng(9);
     std::normal_distribution<float> nd(0.0f, 1.0f);
-    const int cols = 2048;
     const int n_rows = 32;
     const std::size_t rb = kernels::cpu::row_bytes(k_fmt, cols);
     std::vector<std::byte> rows(rb * n_rows);
@@ -259,7 +266,7 @@ void test_tiled_fmt() {
                 kernels::cpu::detail::dot_scalar(k_fmt, rows.data() + static_cast<std::size_t>(strip * 16 + r) * rb,
                                                  cols, ptr.data(), tokens, ref);
                 for (int t = 0; t < tokens; ++t) {
-                    const double tol = 1e-5 * (std::fabs(ref[t]) + 1.0);
+                    const double tol = 1e-5 * (std::fabs(ref[t]) + 1.0) * std::max(1.0, cols / 2048.0);
                     SEPPIA_TEST_NEAR(fast[r * tokens + t], ref[t], tol);
                     SEPPIA_TEST_NEAR(slow[r * tokens + t], ref[t], tol);
                 }
@@ -269,8 +276,10 @@ void test_tiled_fmt() {
 }
 
 void test_tiled() {
-    test_tiled_fmt<ExpertFormat::q4_k>();
-    test_tiled_fmt<ExpertFormat::iq4_xs>();
+    for (int cols : {256, 2048, 4096}) {
+        test_tiled_fmt<ExpertFormat::q4_k>(cols);
+        test_tiled_fmt<ExpertFormat::iq4_xs>(cols);
+    }
 }
 
 struct Model {
@@ -302,18 +311,40 @@ struct Model {
         tiled_layer.w13 = planes.back()->ptr;
         tiled_layer.gate_up_layout = ExpertLayout::s8tc_16x256;
         tiled = tiled_layer;
+
+        kernels::cpu::LayerExperts l{};
+        l.gate_up = ExpertFormat::iq4_xs;
+        l.down = ExpertFormat::q4_k;
+        l.w13_stride_bytes = 2 * static_cast<std::size_t>(shape.inter) * kernels::cpu::row_bytes(l.gate_up, shape.hidden);
+        l.w2_stride_bytes = static_cast<std::size_t>(shape.hidden) * kernels::cpu::row_bytes(l.down, shape.inter);
+        planes.push_back(std::make_unique<AlignedBytes>(l.w13_stride_bytes * static_cast<std::size_t>(shape.experts)));
+        fill_rows(l.gate_up, planes.back()->ptr, planes.back()->bytes / block_bytes(l.gate_up), rng);
+        l.w13 = planes.back()->ptr;
+        planes.push_back(std::make_unique<AlignedBytes>(l.w2_stride_bytes * static_cast<std::size_t>(shape.experts)));
+        fill_rows(l.down, planes.back()->ptr, planes.back()->bytes / block_bytes(l.down), rng);
+        l.w2 = planes.back()->ptr;
+        iq4 = l;
+        planes.push_back(std::make_unique<AlignedBytes>(l.w13_stride_bytes * static_cast<std::size_t>(shape.experts)));
+        tile_rows<ExpertFormat::iq4_xs>(l.w13, planes.back()->ptr, 2 * shape.inter * shape.experts, shape.hidden);
+        iq4_tiled = l;
+        iq4_tiled.w13 = planes.back()->ptr;
+        iq4_tiled.gate_up_layout = ExpertLayout::s8tc_16x256;
     }
 
     kernels::cpu::LayerExperts tiled{};
+    kernels::cpu::LayerExperts iq4{};
+    kernels::cpu::LayerExperts iq4_tiled{};
 
     std::vector<kernels::cpu::LayerExperts> pool_layers() const {
         std::vector<kernels::cpu::LayerExperts> out = layers;
         out.push_back(tiled);
+        out.push_back(iq4);
+        out.push_back(iq4_tiled);
         return out;
     }
 
     std::vector<double> oracle(int layer, const kernels::cpu::Job& job, const BlockQ8K* act) const {
-        const kernels::cpu::LayerExperts& l = layers[static_cast<std::size_t>(layer)];
+        const kernels::cpu::LayerExperts& l = layer >= 4 ? iq4 : layers[static_cast<std::size_t>(layer)];
         const std::vector<double> x = oracle_dequant_act(act, shape.hidden);
         const std::byte* w13 = l.w13 + static_cast<std::size_t>(job.expert) * l.w13_stride_bytes;
         const std::size_t gu_rb = kernels::cpu::row_bytes(l.gate_up, shape.hidden);
@@ -385,6 +416,35 @@ void check_against_oracle(const Model& m, const Producer& p, int layer, int toke
         SEPPIA_TEST_CHECK(norm > 0.0);
         SEPPIA_TEST_CHECK(std::sqrt(err / norm) < 1e-3);
     }
+}
+
+void test_pool_iq4() {
+    std::mt19937_64 rng(13);
+    const Model m(rng);
+    const kernels::cpu::MailboxLayout layout = kernels::cpu::mailbox_layout(m.shape.hidden);
+    AlignedBytes mailbox(layout.total_bytes);
+    const int cpus[2] = {0, 1};
+    kernels::cpu::Pool pool(m.shape, m.pool_layers(), cpus, mailbox.ptr);
+    pool.arm();
+    const Producer p{mailbox.ptr, layout};
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    std::vector<float> x(static_cast<std::size_t>(m.shape.hidden));
+    for (int t = 0; t < 2; ++t) {
+        for (float& v : x) v = nd(rng);
+        kernels::cpu::quantize(x.data(), m.shape.hidden, p.act(t));
+    }
+    uint32_t seq = 0;
+    for (int layer : {4, 5}) {
+        p.request().layer = layer;
+        p.request().tokens = 2;
+        p.request().jobs = 2;
+        p.jobs()[0] = {1, 0b11u, {0.3f, 0.6f}};
+        p.jobs()[1] = {4, 0b01u, {0.7f, 0.0f}};
+        p.ring(++seq);
+        SEPPIA_TEST_CHECK(p.response().status == kernels::cpu::Status::ok);
+        check_against_oracle(m, p, layer, 2, 2);
+    }
+    pool.disarm();
 }
 
 void test_pool() {
@@ -525,6 +585,7 @@ int main() {
         test_dot();
         test_tiled();
         test_pool();
+        test_pool_iq4();
         test_pool_idle_timing();
         test_rejects_bad_shape();
     });
