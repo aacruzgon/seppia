@@ -518,7 +518,7 @@ void launch_down_q4_fast(const uint16_t* act_bf16, int m, const int32_t* idx, co
                 CUDA_CHECK(pdl_launch(moe_down_kquant_m1_direct_kernel<kH, kI, kF, kE, k_wpr>,
                                       dim3(kH / 2), dim3(64 * k_wpr), 0, stream, enable_pdl,
                                       act_bf16, idx, wts, w, conv_w, conv_state, out_f32,
-                                      conv_hist_f32));
+                                      conv_hist_f32, false));
             });
         } else {
             CUDA_CHECK(pdl_launch(moe_down_q8_m1_fast_kernel<kH, kI, kF, kE>, dim3(kH / 8),
@@ -826,6 +826,70 @@ void down_dispatch(const uint16_t* act_bf16, int m, const int32_t* idx, const fl
 }
 
 }  // namespace
+
+bool down_skips_negative_idx(const Expert& expert, int m, const Shape& shape) noexcept {
+    const ExpertFormat fmt = expert.w2_format;
+    return m == 1 && expert.w2_layout != ExpertLayout::s8tc_16x256 &&
+           shape.tile_spec() == TileSpec::h2048_i512_e256 && shape.top_k == k_topk &&
+           (fmt == ExpertFormat::q4_k || fmt == ExpertFormat::q5_k || fmt == ExpertFormat::q6_k);
+}
+
+namespace {
+
+template <ExpertFormat kF, l2::Evict kE, int k_wpr>
+void launch_down_m1_partial_cfg(const uint16_t* act_bf16, const int32_t* idx, const float* wts,
+                                const uint8_t* w, float* out_f32, bool accumulate, bool enable_pdl,
+                                cudaStream_t stream) {
+    constexpr int kH = 2048;
+    constexpr int kI = 512;
+    CUDA_CHECK(pdl_launch(moe_down_kquant_m1_direct_kernel<kH, kI, kF, kE, k_wpr>, dim3(kH / 2),
+                          dim3(64 * k_wpr), 0, stream, enable_pdl, act_bf16, idx, wts, w, nullptr,
+                          nullptr, out_f32, nullptr, accumulate));
+}
+
+template <ExpertFormat kF>
+void launch_down_m1_partial(const uint16_t* act_bf16, const int32_t* idx, const float* wts,
+                            const uint8_t* w, float* out_f32, bool accumulate,
+                            const LaunchPolicy& policy, cudaStream_t stream) {
+    constexpr int kH = 2048;
+    const bool use_2w = (kH / 2) < (policy.sms * 8);
+    if (policy.l2_evict_first) {
+        if (use_2w) {
+            launch_down_m1_partial_cfg<kF, l2::Evict::first, 2>(act_bf16, idx, wts, w, out_f32,
+                                                                accumulate, policy.pdl, stream);
+        } else {
+            launch_down_m1_partial_cfg<kF, l2::Evict::first, 1>(act_bf16, idx, wts, w, out_f32,
+                                                                accumulate, policy.pdl, stream);
+        }
+    } else if (use_2w) {
+        launch_down_m1_partial_cfg<kF, l2::Evict::none, 2>(act_bf16, idx, wts, w, out_f32,
+                                                           accumulate, policy.pdl, stream);
+    } else {
+        launch_down_m1_partial_cfg<kF, l2::Evict::none, 1>(act_bf16, idx, wts, w, out_f32,
+                                                           accumulate, policy.pdl, stream);
+    }
+}
+
+}  // namespace
+
+void down_m1_partial(const uint16_t* act_bf16, const int32_t* idx, const float* wts,
+                     const Expert& expert, float* out_f32, bool accumulate,
+                     const LaunchPolicy& policy, cudaStream_t stream, const Shape& shape) {
+    SEPPIA_CHECK(down_skips_negative_idx(expert, 1, shape) && act_bf16 != nullptr &&
+                     idx != nullptr && wts != nullptr && expert.w2 != nullptr && out_f32 != nullptr,
+                 "moe::down_m1_partial: unsupported expert format or shape");
+    const auto* w = static_cast<const uint8_t*>(expert.w2);
+    if (expert.w2_format == ExpertFormat::q4_k) {
+        launch_down_m1_partial<ExpertFormat::q4_k>(act_bf16, idx, wts, w, out_f32, accumulate,
+                                                   policy, stream);
+    } else if (expert.w2_format == ExpertFormat::q5_k) {
+        launch_down_m1_partial<ExpertFormat::q5_k>(act_bf16, idx, wts, w, out_f32, accumulate,
+                                                   policy, stream);
+    } else {
+        launch_down_m1_partial<ExpertFormat::q6_k>(act_bf16, idx, wts, w, out_f32, accumulate,
+                                                   policy, stream);
+    }
+}
 
 void down(const uint16_t* act_bf16, int m, const int32_t* idx, const float* wts,
           const Expert& expert, const float* conv_w, float* conv_state, float* out_f32,

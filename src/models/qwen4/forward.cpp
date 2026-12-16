@@ -1570,6 +1570,8 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
     const bool overlap_fills =
         cpu_moe && state_->cpu_channel.gpu_fills > 0 && cfg_.cpu_expert_fill_overlap &&
         kernels::moe::up_skips_negative_idx(lw.moe.experts, tokens, shape);
+    const bool split_down =
+        overlap_fills && kernels::moe::down_skips_negative_idx(lw.moe.experts, tokens, shape);
     nn::Tensor<float> gpu_wts{};
     nn::Tensor<int32_t> split_idx{};
     if (!is_prefill) {
@@ -1665,23 +1667,6 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                     ? &weights_->layers[static_cast<std::size_t>(moe_layer + 1)]
                     : nullptr;
             const bool prefetch_next = next_lw != nullptr && next_lw->moe.cache.active();
-            if (prefetch_next) {
-                const cudaStream_t ps = state_->cpu_pf_stream.get();
-                state_->cpu_pf_fork.record(main_stream);
-                state_->cpu_pf_fork.wait(ps);
-                kernels::dense::Router pcall = rcall;
-                pcall.w_bf16 = next_lw->moe.router_w;
-                pcall.idx = state_->cpu_pf_idx;
-                pcall.wts = state_->cpu_pf_wts;
-                pcall.workspace = state_->cpu_pf_ws;
-                pcall.extra_row_w_bf16 = nullptr;
-                pcall.extra_row_out_bf16 = nullptr;
-                kernels::dense::router(pcall, cfg_.facts, cfg_.profile.precision.paths, ps);
-                state_->cpu_pf_xread.record(ps);
-                kernels::moe::handoff::prefetch(next_lw->moe.cache, state_->cpu_pf_idx,
-                                                state_->cpu_pf_wts, tokens, shape.top_k,
-                                                state_->cpu_channel.prefetch, ps);
-            }
             kernels::dense::router(rcall, cfg_.facts, cfg_.profile.precision.paths, c.stream);
             if (state_->route_trace_cap > 0) {
                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
@@ -1700,7 +1685,8 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 kernels::moe::handoff::publish(cache, layer, top_idx.data, top_wts.data,
                                                reinterpret_cast<const uint16_t*>(x.data), tokens,
                                                shape.top_k, slot_idx.data, gpu_wts.data,
-                                               split_idx.data, state_->cpu_channel, c.stream);
+                                               split_idx.data, split_down, state_->cpu_channel,
+                                               c.stream);
                 if (overlap_fills) {
                     const cudaStream_t fill_stream = state_->cpu_fill_stream.get();
                     state_->cpu_fill_fork.record(c.stream);
@@ -1714,6 +1700,23 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                     state_->cpu_fill_fork.wait(state_->cpu_fill_stream.get());
                     kernels::moe::cache::fill(cache, k_cpu_fill_blocks, state_->cpu_fill_stream.get());
                     state_->cpu_fill_pending = true;
+                }
+                if (prefetch_next) {
+                    const cudaStream_t ps = state_->cpu_pf_stream.get();
+                    state_->cpu_pf_fork.record(main_stream);
+                    state_->cpu_pf_fork.wait(ps);
+                    kernels::dense::Router pcall = rcall;
+                    pcall.w_bf16 = next_lw->moe.router_w;
+                    pcall.idx = state_->cpu_pf_idx;
+                    pcall.wts = state_->cpu_pf_wts;
+                    pcall.workspace = state_->cpu_pf_ws;
+                    pcall.extra_row_w_bf16 = nullptr;
+                    pcall.extra_row_out_bf16 = nullptr;
+                    kernels::dense::router(pcall, cfg_.facts, cfg_.profile.precision.paths, ps);
+                    state_->cpu_pf_xread.record(ps);
+                    kernels::moe::handoff::prefetch(next_lw->moe.cache, state_->cpu_pf_idx,
+                                                    state_->cpu_pf_wts, tokens, shape.top_k,
+                                                    state_->cpu_channel.prefetch, ps);
                 }
             } else if (cache.active()) {
                 kernels::moe::cache::remap(cache, top_idx.data, tokens * shape.top_k,
@@ -1747,17 +1750,29 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 kernels::moe::Workspace mws{state_->moe_scratch, state_->moe_scratch_bytes,
                                             state_->moe_counters, state_->moe_counter_bytes};
                 auto* act_u16 = reinterpret_cast<uint16_t*>(up_act.data);
+                const int32_t* const pulled_idx =
+                    overlap_fills ? split_idx.data + static_cast<std::size_t>(tokens) * shape.top_k
+                                  : nullptr;
                 kernels::moe::up(x_u16, tokens, overlap_fills ? split_idx.data : exec_idx,
                                  lw.moe.experts, act_u16, mpol, c.stream, shape, nullptr, &mws);
+                if (split_down) {
+                    kernels::moe::down_m1_partial(act_u16, split_idx.data, gpu_wts.data,
+                                                  lw.moe.experts, moe_acc.data, false, mpol,
+                                                  c.stream, shape);
+                }
                 if (overlap_fills) {
                     state_->cpu_fill_done.wait(c.stream);
-                    kernels::moe::up(x_u16, tokens,
-                                     split_idx.data + static_cast<std::size_t>(tokens) * shape.top_k,
-                                     lw.moe.experts, act_u16, mpol, c.stream, shape, nullptr, &mws);
+                    kernels::moe::up(x_u16, tokens, pulled_idx, lw.moe.experts, act_u16, mpol,
+                                     c.stream, shape, nullptr, &mws);
                 }
-
-                kernels::moe::down(act_u16, tokens, exec_idx, gpu_wts.data, lw.moe.experts, nullptr,
-                                   nullptr, moe_acc.data, nullptr, mws, mpol, c.stream, shape);
+                if (split_down) {
+                    kernels::moe::down_m1_partial(act_u16, pulled_idx, gpu_wts.data, lw.moe.experts,
+                                                  moe_acc.data, true, mpol, c.stream, shape);
+                } else {
+                    kernels::moe::down(act_u16, tokens, exec_idx, gpu_wts.data, lw.moe.experts,
+                                       nullptr, nullptr, moe_acc.data, nullptr, mws, mpol, c.stream,
+                                       shape);
+                }
                 if (cpu_moe) {
                     kernels::moe::handoff::collect(state_->cpu_channel, tokens, moe_acc.data,
                                                    static_cast<std::size_t>(hidden), c.stream);
@@ -1767,7 +1782,7 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                     state_->cpu_pf_xread.wait(c.stream);
                     state_->cpu_pf_go.record(c.stream);
                     state_->cpu_pf_go.wait(ps);
-                    kernels::moe::cache::fill(next_lw->moe.cache, k_cpu_fill_blocks, ps);
+                    kernels::moe::cache::fill(next_lw->moe.cache, k_cpu_prefetch_blocks, ps);
                     state_->cpu_pf_done.record(ps);
                     state_->cpu_pf_layer = moe_layer + 1;
                 }
