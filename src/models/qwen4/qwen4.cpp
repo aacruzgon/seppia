@@ -36,6 +36,11 @@ constexpr std::size_t k_prefill_vram_headroom_bytes = std::size_t{512} << 20;
 constexpr int k_min_vram_clamped_chunk = 2048;
 constexpr int k_clamp_grid_tokens = 512;
 constexpr int k_stream_auto_chunk_tokens = 8192;
+constexpr int k_planned_prefill_chunk_tokens = 4096;
+constexpr std::size_t k_default_ring_bytes = std::size_t{512} << 20;
+constexpr int k_default_ring_groups = 4;
+constexpr int k_ring_group_experts = 16;
+constexpr int k_max_prefill_trim_div = 4;
 constexpr int k_max_prefill_chunk_tokens = 16384;
 constexpr double k_mib_bytes = 1048576.0;
 
@@ -1145,6 +1150,40 @@ void Qwen4Runtime::allocate_scratch() {
         emit_wide_greedy_head(mw, final_h);
         return mw.total_bytes();
     };
+    const int planned = std::min(cap, cfg_.prefill_chunk_explicit ? cap : k_planned_prefill_chunk_tokens);
+    if (!cfg_.moe_host_bytes.has_value() && expert_stream_wanted() && weights_->moe_cache_slot_bytes > 0 &&
+        planned > k_min_vram_clamped_chunk &&
+        weights_->moe_cache_live_slots > weights_->moe_cache_floor_slots) {
+        const std::size_t ring = prefill_ring_target_bytes();
+        const std::size_t scratch = measure_prefill(planned);
+        const std::size_t need = scratch + finalize_reserve_bytes() +
+                                 std::max(k_prefill_vram_headroom_bytes, ring + k_kv_grow_headroom_bytes);
+        const auto avail_bytes = [&]() {
+            std::size_t free_bytes = 0;
+            std::size_t total_bytes = 0;
+            CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+            return free_bytes + state_->prefill_scratch.capacity_bytes();
+        };
+        const int prev = weights_->moe_cache_live_slots;
+        const int keep = std::max(weights_->moe_cache_floor_slots, prev - prev / k_max_prefill_trim_div);
+        for (std::size_t avail = avail_bytes(); avail < need && weights_->moe_cache_live_slots > keep;
+             avail = avail_bytes()) {
+            const int drop = std::max(
+                1, static_cast<int>(math::ceil_div(need - avail, weights_->moe_cache_slot_bytes)));
+            const int next = std::max(keep, weights_->moe_cache_live_slots - drop);
+            if (weights_->set_moe_cache_slots(next, stream_.get())) clear_all_graphs();
+        }
+        if (weights_->moe_cache_live_slots != prev) {
+            weights_->moe_cache_max_slots = weights_->moe_cache_live_slots;
+            char msg[256];
+            std::snprintf(msg, sizeof(msg),
+                          "qwen4: moe-cache %d -> %d slots per layer for a %d-token prefill chunk "
+                          "(scratch %.0f MiB) and a %.0f MiB expert ring",
+                          prev, weights_->moe_cache_live_slots, planned,
+                          static_cast<double>(scratch) / k_mib_bytes, static_cast<double>(ring) / k_mib_bytes);
+            log::info(msg);
+        }
+    }
     std::size_t peak_prefill = measure_prefill(cap);
     if (cap > k_min_vram_clamped_chunk) {
         std::size_t free_bytes = 0;
@@ -1204,6 +1243,21 @@ void Qwen4Runtime::allocate_scratch() {
     populate_wide_commit_descs();
 }
 
+std::size_t Qwen4Runtime::prefill_ring_target_bytes() const noexcept {
+    if (!expert_stream_wanted()) return 0;
+    std::size_t expert_bytes = 0;
+    for (const LayerWeights& lw : weights_->layers) {
+        std::size_t b = 0;
+        for (int p = 0; p < lw.moe.source.plane_count; ++p) {
+            b += lw.moe.source.planes[static_cast<std::size_t>(p)].stride_bytes;
+        }
+        expert_bytes = std::max(expert_bytes, b);
+    }
+    const int groups = cfg_.prefill_ring_groups > 0 ? cfg_.prefill_ring_groups : k_default_ring_groups;
+    const std::size_t want = static_cast<std::size_t>(groups) * k_ring_group_experts * expert_bytes;
+    return std::min(want, cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes));
+}
+
 int Qwen4Runtime::requested_prefill_chunk() const noexcept {
     const int profile = cfg_.profile.prefill_chunk_tokens;
     if (cfg_.prefill_chunk_explicit || !expert_stream_wanted()) return profile;
@@ -1220,8 +1274,6 @@ bool Qwen4Runtime::expert_stream_wanted() const noexcept {
 
 void Qwen4Runtime::init_expert_stream() {
     if (state_->expert_stream || !expert_stream_wanted()) return;
-    constexpr std::size_t k_default_ring_bytes = std::size_t{512} << 20;
-    constexpr int k_default_ring_groups = 4;
     constexpr std::size_t k_min_ring_group_bytes = std::size_t{8} << 20;
     const std::size_t want_bytes = cfg_.prefill_ring_bytes.value_or(k_default_ring_bytes);
     const int groups = cfg_.prefill_ring_groups > 0 ? cfg_.prefill_ring_groups : k_default_ring_groups;
