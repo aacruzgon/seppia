@@ -434,6 +434,7 @@ class Qwen4Runtime final : public ModelRuntime {
     ~Qwen4Runtime() noexcept override;
     void dump_route_trace() const noexcept;
     void init_cpu_experts();
+    void report_cpu_experts() const noexcept;
 
     const ModelConfig& config() const noexcept override { return model_; }
     const gpu::Facts& facts() const noexcept override { return cfg_.facts; }

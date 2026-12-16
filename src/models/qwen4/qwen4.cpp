@@ -308,6 +308,23 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
     cuda::drain_teardown(stream_.get());
     if (weights_ != nullptr) report_cache(*weights_, stream_.get());
     if (state_ && state_->route_trace_cap > 0) dump_route_trace();
+    if (state_ && state_->cpu_pool) report_cpu_experts();
+}
+
+void Qwen4Runtime::report_cpu_experts() const noexcept {
+    uint32_t ctl[kernels::moe::handoff::k_ctl_words] = {};
+    if (cudaMemcpy(ctl, state_->cpu_ctl.data(), sizeof(ctl), cudaMemcpyDeviceToHost) != cudaSuccess) return;
+    const kernels::cpu::PoolStats st = state_->cpu_pool->stats();
+    char msg[256];
+    std::snprintf(msg, sizeof(msg),
+                  "qwen4: CPU experts served %llu layer requests, %llu expert jobs (%.2f per request), "
+                  "pool busy %.1f us per request, %llu rejected, GPU error flags 0x%x",
+                  static_cast<unsigned long long>(st.requests), static_cast<unsigned long long>(st.jobs),
+                  st.requests ? static_cast<double>(st.jobs) / static_cast<double>(st.requests) : 0.0,
+                  st.requests ? static_cast<double>(st.busy_ns) / 1e3 / static_cast<double>(st.requests) : 0.0,
+                  static_cast<unsigned long long>(st.rejected), ctl[2]);
+    log::info(msg);
+    if (ctl[2] != 0u) perf::state().note("moe_cpu_error", msg);
 }
 
 void Qwen4Runtime::init_cpu_experts() {
