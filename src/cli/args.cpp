@@ -523,6 +523,10 @@ void add_engine_flags(ArgParser& ap, EngineFlags& f) {
     ap.advanced_option("--cpu-experts", "off|CPUS",
                        "compute non-resident MoE experts on these CPU cores (e.g. 1-5) instead of over PCIe",
                        &f.cpu_experts);
+    ap.advanced_option("--cpu-expert-fills", "N",
+                       "with --cpu-experts: non-resident experts per layer copied to VRAM over PCIe "
+                       "while the CPU computes the rest (0-4, default 0)",
+                       &f.cpu_expert_fills);
     ap.advanced_option("--min-confidence", "F",
                        "minimum draft token probability threshold [0, 1] (0 disables adaptive cutoff)",
                        &f.min_confidence);
@@ -697,6 +701,9 @@ Options build_engine_options(const ArgParser& ap, const EngineFlags& f, bool def
     if (ap.given("--vram-budget")) opt.vram_budget_bytes = parse_vram_budget("--vram-budget", f.vram_budget);
     if (ap.given("--moe-host-mb")) opt.moe_host_bytes = parse_moe_host("--moe-host-mb", f.moe_host_mb);
     if (ap.given("--cpu-experts")) opt.cpu_expert_cores = parse_cpu_list("--cpu-experts", f.cpu_experts);
+    if (ap.given("--cpu-expert-fills")) {
+        opt.cpu_expert_gpu_fills = parse_expert_fills("--cpu-expert-fills", f.cpu_expert_fills);
+    }
     bool kv_disk_disabled = false;
     if (ap.given("--kv-disk")) {
         const std::string v = parse::ascii_lower(f.kv_disk);

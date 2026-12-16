@@ -75,6 +75,7 @@ struct RuntimeConfig {
     std::size_t vram_budget_bytes = 0;
     std::optional<std::size_t> moe_host_bytes;
     std::vector<int> cpu_expert_cores;
+    int cpu_expert_gpu_fills = 0;
 };
 
 struct PrefillRequest {

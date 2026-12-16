@@ -80,22 +80,48 @@ __device__ __forceinline__ unsigned long long min_u64(unsigned long long a, unsi
     return a < b ? a : b;
 }
 
+__device__ unsigned long long block_min_u64(unsigned long long key, unsigned long long* warp_min, int lane,
+                                            int warp) {
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) key = min_u64(key, __shfl_xor_sync(0xffffffffu, key, o));
+    if (lane == 0) warp_min[warp] = key;
+    __syncthreads();
+    unsigned long long best = ~0ull;
+#pragma unroll
+    for (int w = 0; w < k_threads / 32; ++w) best = min_u64(best, warp_min[w]);
+    __syncthreads();
+    return best;
+}
+
+__device__ __forceinline__ unsigned long long victim_key(const cache::Table& t, int tid, int live,
+                                                         uint32_t clock) {
+    if (tid <= 0 || tid >= live) return ~0ull;
+    const bool empty = t.slot_expert[tid] < 0;
+    const uint32_t st = t.slot_stamp[tid];
+    if (!empty && st == clock) return ~0ull;
+    return (static_cast<unsigned long long>(empty ? 0u : st + 1u) << 32) | static_cast<unsigned>(tid);
+}
+
 __global__ void __launch_bounds__(k_threads)
 publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
                const float* __restrict__ top_wts, const uint16_t* __restrict__ x, int tokens,
                int top_k, int32_t* __restrict__ gpu_idx, float* __restrict__ gpu_wts,
                std::byte* mailbox, uint32_t* ctl, uint32_t* __restrict__ miss_stamp, int hidden,
-               bool promote) {
+               bool promote, int gpu_fills) {
     __shared__ PublishSmem sh;
     __shared__ unsigned long long warp_min[k_threads / 32];
     __shared__ int promote_expert;
+    __shared__ int pull_slot[k_max_experts];
     const int tid = static_cast<int>(threadIdx.x);
     const int lane = tid & 31;
     const int warp = tid >> 5;
     const int n = tokens * top_k;
     const uint32_t clock = t.ctl[0] + 1u;
     const mb::MailboxLayout layout = mb::mailbox_layout(hidden);
-    if (tid < t.experts) sh.mask[tid] = 0u;
+    if (tid < t.experts) {
+        sh.mask[tid] = 0u;
+        pull_slot[tid] = -1;
+    }
     if (tid < tokens) sh.any_slot[tid] = 0;
     if (tid == 0) {
         sh.cpu_entries = 0;
@@ -118,12 +144,37 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         }
     }
     __syncthreads();
+    const int live = static_cast<int>(t.ctl[3]);
+    int pulls = 0;
+    for (; pulls < gpu_fills; ++pulls) {
+        unsigned long long ck = ~0ull;
+        if (tid < t.experts && sh.mask[tid] != 0u && pull_slot[tid] < 0) {
+            ck = (static_cast<unsigned long long>(32 - __popc(sh.mask[tid])) << 32) | static_cast<unsigned>(tid);
+        }
+        ck = block_min_u64(ck, warp_min, lane, warp);
+        const unsigned long long vk = block_min_u64(victim_key(t, tid, live, clock), warp_min, lane, warp);
+        if (ck == ~0ull || vk == ~0ull) break;
+        if (tid == 0) {
+            const int e = static_cast<int>(ck & 0xffffffffu);
+            const int v = static_cast<int>(vk & 0xffffffffu);
+            const int old = t.slot_expert[v];
+            if (old >= 0) t.expert_slot[old] = -1;
+            t.expert_slot[e] = v;
+            t.slot_expert[v] = e;
+            t.slot_stamp[v] = clock;
+            t.job_slot[pulls] = v;
+            t.job_expert[pulls] = e;
+            pull_slot[e] = v;
+        }
+        __syncthreads();
+    }
+    if (tid < n && slot < 0) slot = pull_slot[top_idx[tid]];
     if (tid < n) {
         gpu_idx[tid] = slot >= 0 ? slot : sh.any_slot[tid / top_k];
         gpu_wts[tid] = slot >= 0 ? top_wts[tid] : 0.0f;
     }
 
-    const uint32_t mask = tid < t.experts ? sh.mask[tid] : 0u;
+    const uint32_t mask = (tid < t.experts && pull_slot[tid] < 0) ? sh.mask[tid] : 0u;
     if (mask != 0u && promote && miss_stamp != nullptr) {
         uint32_t* stamp = miss_stamp + static_cast<std::size_t>(layer) * t.experts + tid;
         const uint32_t last = *stamp;
@@ -159,15 +210,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         }
     }
 
-    const int live = static_cast<int>(t.ctl[3]);
-    unsigned long long key = ~0ull;
-    if (tid > 0 && tid < live) {
-        const bool empty = t.slot_expert[tid] < 0;
-        const uint32_t st = t.slot_stamp[tid];
-        if (empty || st != clock) {
-            key = (static_cast<unsigned long long>(empty ? 0u : st + 1u) << 32) | static_cast<unsigned>(tid);
-        }
-    }
+    unsigned long long key = victim_key(t, tid, live, clock);
 #pragma unroll
     for (int o = 16; o > 0; o >>= 1) key = min_u64(key, __shfl_xor_sync(0xffffffffu, key, o));
     if (lane == 0) warp_min[warp] = key;
@@ -177,8 +220,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         unsigned long long best = ~0ull;
         for (int w = 0; w < k_threads / 32; ++w) best = min_u64(best, warp_min[w]);
         const int cand = promote_expert;
-        uint32_t jobs = 0u;
-        if (cand < t.experts && best != ~0ull) {
+        uint32_t jobs = static_cast<uint32_t>(pulls);
+        if (gpu_fills == 0 && cand < t.experts && best != ~0ull) {
             const int victim = static_cast<int>(best & 0xffffffffu);
             const int old = t.slot_expert[victim];
             if (old >= 0) t.expert_slot[old] = -1;
@@ -194,6 +237,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         ctl[1] = static_cast<uint32_t>(total);
         t.stats->hits += static_cast<unsigned long long>(n - sh.cpu_entries);
         t.stats->misses += static_cast<unsigned long long>(sh.cpu_entries);
+        t.stats->fill_jobs += static_cast<unsigned long long>(pulls);
         if (total > 0) {
             auto* req = reinterpret_cast<mb::Request*>(mailbox + layout.request);
             req->layer = layer;
@@ -268,11 +312,12 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
                      t.slots <= k_threads,
                  "moe::handoff::publish: inactive channel or table");
     SEPPIA_CHECK(tokens >= 1 && tokens <= mb::k_max_tokens && tokens * top_k <= k_threads &&
-                     ch.hidden > 0 && ch.hidden % mb::k_block_elems == 0,
+                     ch.hidden > 0 && ch.hidden % mb::k_block_elems == 0 && ch.gpu_fills >= 0 &&
+                     ch.gpu_fills <= k_max_gpu_fills,
                  "moe::handoff::publish: unsupported shape");
     publish_kernel<<<1, k_threads, 0, stream>>>(t, layer, top_idx, top_wts, x_bf16, tokens, top_k,
                                                 gpu_idx, gpu_wts, ch.mailbox, ch.ctl, ch.miss_stamp,
-                                                ch.hidden, ch.promote);
+                                                ch.hidden, ch.promote, ch.gpu_fills);
     CUDA_CHECK(cudaGetLastError());
 }
 

@@ -11,6 +11,7 @@ namespace seppia::kernels::moe::handoff {
 
 inline constexpr int k_ctl_words = 4;
 inline constexpr int k_max_tokens = 8;
+inline constexpr int k_max_gpu_fills = 4;
 inline constexpr uint32_t k_error_timeout = 1u;
 inline constexpr uint32_t k_error_status = 2u;
 
@@ -24,6 +25,7 @@ struct Channel {
     int hidden = 0;
     int experts = 0;
     bool promote = true;
+    int gpu_fills = 0;
     long long timeout_ns = 2000000000LL;
 
     bool active() const noexcept { return mailbox != nullptr && ctl != nullptr; }

@@ -89,15 +89,16 @@ void report_cache(const Weights& w, Stream stream) noexcept {
         cuda::drain_teardown(stream);
         sum.hits += s.hits;
         sum.misses += s.misses;
+        sum.fill_jobs += s.fill_jobs;
         ++layers;
     }
     const unsigned long long loads = sum.hits + sum.misses;
     if (layers == 0 || loads == 0) return;
     char msg[192];
     std::snprintf(msg, sizeof(msg),
-                  "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %d layers)",
+                  "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, %d layers)",
                   100.0 * static_cast<double>(sum.hits) / static_cast<double>(loads), sum.hits,
-                  sum.misses, layers);
+                  sum.misses, sum.fill_jobs, layers);
     try {
         log::info(msg);
     } catch (...) {
@@ -397,10 +398,14 @@ void Qwen4Runtime::init_cpu_experts() {
                                            layout.total_bytes);
     ch.hidden = model_.hidden;
     ch.experts = model_.experts;
+    ch.gpu_fills = cfg_.cpu_expert_gpu_fills;
+    ch.promote = ch.gpu_fills == 0;
     state_->cpu_channel = ch;
     char msg[192];
-    std::snprintf(msg, sizeof(msg), "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers",
-                  state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers);
+    std::snprintf(msg, sizeof(msg),
+                  "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills per layer",
+                  state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers,
+                  ch.gpu_fills);
     log::info(msg);
 }
 

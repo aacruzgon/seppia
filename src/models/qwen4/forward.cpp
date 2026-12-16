@@ -1660,7 +1660,9 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                                                reinterpret_cast<const uint16_t*>(x.data), tokens,
                                                shape.top_k, slot_idx.data, gpu_wts.data,
                                                state_->cpu_channel, c.stream);
-                if (state_->cpu_channel.promote) {
+                if (state_->cpu_channel.gpu_fills > 0) {
+                    kernels::moe::cache::fill(cache, cfg_.facts.sms, c.stream);
+                } else if (state_->cpu_channel.promote) {
                     state_->cpu_fill_fork.record(c.stream);
                     state_->cpu_fill_fork.wait(state_->cpu_fill_stream.get());
                     kernels::moe::cache::fill(cache, k_cpu_fill_blocks, state_->cpu_fill_stream.get());

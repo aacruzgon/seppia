@@ -137,6 +137,12 @@ std::optional<std::size_t> parse_moe_host(std::string_view key, std::string_view
     return parse_auto_off_mib_bytes(key, spec, "empty MoE host budget");
 }
 
+int parse_expert_fills(std::string_view key, std::string_view spec) {
+    const int n = parse::number<int>(key, spec, spec);
+    if (n < 0 || n > 4) parse::fail(key, spec, "expected 0..4 experts per layer");
+    return n;
+}
+
 std::vector<int> parse_cpu_list(std::string_view key, std::string_view spec) {
     const std::string lower = parse::ascii_lower(parse::trim_ascii(spec));
     std::vector<int> cpus;
@@ -320,6 +326,9 @@ Options options_from_env(Options base) {
     }
     if (const std::string v = env::str("SEPPIA_CPU_EXPERTS"); !v.empty()) {
         base.cpu_expert_cores = parse_cpu_list("SEPPIA_CPU_EXPERTS", v);
+    }
+    if (const std::string v = env::str("SEPPIA_CPU_EXPERT_FILLS"); !v.empty()) {
+        base.cpu_expert_gpu_fills = parse_expert_fills("SEPPIA_CPU_EXPERT_FILLS", v);
     }
     if (const std::string v = env::str("SEPPIA_LAYER_POLICY"); !v.empty()) {
         auto saved_dir = base.weight_overrides.quant_override_dir;

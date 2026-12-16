@@ -27,6 +27,7 @@ struct StagePlanes {
 struct Stats {
     unsigned long long hits = 0;
     unsigned long long misses = 0;
+    unsigned long long fill_jobs = 0;
 };
 
 struct Table {

@@ -146,6 +146,7 @@ struct EngineFlags {
     std::string vram_budget;
     std::string moe_host_mb;
     std::string cpu_experts;
+    std::string cpu_expert_fills;
     std::string kv_disk;
     std::string kv_disk_budget;
     int min_park_tokens = 256;
