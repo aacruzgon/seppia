@@ -1683,6 +1683,9 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                                                 state_->cpu_channel.prefetch, ps);
             }
             kernels::dense::router(rcall, cfg_.facts, cfg_.profile.precision.paths, c.stream);
+            if (state_->state_trace_cap > 0 && main_layer) {
+                trace_state(c, x, static_cast<int>(&lw - weights_->layers.data()), 0);
+            }
             if (state_->route_trace_cap > 0) {
                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
                 auto* trace = static_cast<uint8_t*>(state_->route_trace.device_ptr());
@@ -1907,7 +1910,25 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
                             next_q8, is_prefill, cvec_dir);
         hc_norm_valid = (next_norm_w != nullptr);
         hc_q8_valid = hc_norm_valid && next_q8;
+        if (state_->state_trace_cap > 0 && !is_prefill && !c.is_measuring() &&
+            layer_idx + 1 < model_.num_layers) {
+            const LayerWeights& nlw = weights_->layers[static_cast<std::size_t>(layer_idx + 1)];
+            auto pred_sc = c.scope();
+            bool pred_q8 = false;
+            auto pred = run_hc_mix(c, nlw.hc_mlp, hc_state, {}, nullptr, false, false, nullptr, 0,
+                                   -1, pred_q8);
+            trace_state(c, pred, layer_idx, 1);
+            hc_q8_valid = false;
+        }
     }
+}
+
+void Qwen4Runtime::trace_state(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> x, int layer,
+                               int slot) const {
+    const auto* counter = static_cast<const uint32_t*>(state_->route_trace.device_ptr());
+    kernels_q4::state_trace(x.data, x.rows, model_.hidden, layer, model_.num_layers, slot,
+                            static_cast<uint16_t*>(state_->state_trace.device_ptr()), counter,
+                            state_->state_trace_cap, c.stream);
 }
 
 void Qwen4Runtime::seal_step_all_layers(int m, cudaStream_t stream) const {
