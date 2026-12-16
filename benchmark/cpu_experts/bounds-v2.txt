@@ -1,0 +1,35 @@
+routed expert bytes/token 668.5 MB
+
+== G = 8.0 ms (GPU non-MoE 6.79 ms + GPU hit experts 1.21 ms)
+(a) today: 32x64 LRU + 8 zero-copy layers, PCIe 26.3                            16.77 ms    59.6 tok/s  RAM-side  230.7 MB/token
+(a) today, PCIe at the sustained 23.5 GB/s                                      17.82 ms    56.1 tok/s  RAM-side  230.7 MB/token
+(a) best placement in today's design: LRU on all 40 layers (~51 slots), H~0.80  13.33 ms    75.0 tok/s  RAM-side  133.7 MB/token
+(c) static profile 1990 slots (H=0.766), PCIe misses                            14.14 ms    70.7 tok/s  RAM-side  156.7 MB/token
+(b) CPU misses, today's placement (H=0.656), CPU 38 GB/s                        13.08 ms    76.5 tok/s  RAM-side  230.0 MB/token
+(b) CPU+PCIe split, today's placement, 45 GB/s                                  12.14 ms    82.4 tok/s  RAM-side  230.0 MB/token
+(b) CPU misses, static 1990 (H=0.766), CPU 38 GB/s                              11.15 ms    89.7 tok/s  RAM-side  156.7 MB/token
+(b) CPU+PCIe split, static 1990, 45 GB/s                                        10.51 ms    95.2 tok/s  RAM-side  156.7 MB/token
+(b) CPU misses, static+adaptive H=0.80 (H=0.800), CPU 38 GB/s                   10.54 ms    94.8 tok/s  RAM-side  133.7 MB/token
+(b) CPU+PCIe split, static+adaptive H=0.80, 45 GB/s                             10.00 ms   100.0 tok/s  RAM-side  133.7 MB/token
+(b) + L3 prefetch at 45% recall, H=0.80                                          9.46 ms   105.7 tok/s  RAM-side  133.7 MB/token
+(b) 5-bit trunk, 2260 slots static+adaptive (H=0.815), CPU 38                    8.88 ms   112.7 tok/s  RAM-side  123.6 MB/token
+(b) 5-bit trunk, 2260 slots static+adaptive (H=0.815), CPU+PCIe 45               8.37 ms   119.5 tok/s  RAM-side  123.6 MB/token
+(b) 5-bit trunk, 2260 slots static+adaptive (H=0.815), CPU+PCIe 45 + L3 pf 45%   7.88 ms   127.0 tok/s  RAM-side  123.6 MB/token
+(b) floor: perfect overlap, T = max(GPU, RAM/45)                                 6.87 ms   145.6 tok/s  RAM-side  123.6 MB/token
+
+== G = 9.8 ms (GPU non-MoE 8.59 ms + GPU hit experts 1.21 ms)
+(a) today: 32x64 LRU + 8 zero-copy layers, PCIe 26.3                            18.57 ms    53.8 tok/s  RAM-side  230.7 MB/token
+(a) today, PCIe at the sustained 23.5 GB/s                                      19.62 ms    51.0 tok/s  RAM-side  230.7 MB/token
+(a) best placement in today's design: LRU on all 40 layers (~51 slots), H~0.80  15.13 ms    66.1 tok/s  RAM-side  133.7 MB/token
+(c) static profile 1990 slots (H=0.766), PCIe misses                            15.94 ms    62.7 tok/s  RAM-side  156.7 MB/token
+(b) CPU misses, today's placement (H=0.656), CPU 38 GB/s                        14.88 ms    67.2 tok/s  RAM-side  230.0 MB/token
+(b) CPU+PCIe split, today's placement, 45 GB/s                                  13.94 ms    71.8 tok/s  RAM-side  230.0 MB/token
+(b) CPU misses, static 1990 (H=0.766), CPU 38 GB/s                              12.95 ms    77.2 tok/s  RAM-side  156.7 MB/token
+(b) CPU+PCIe split, static 1990, 45 GB/s                                        12.31 ms    81.3 tok/s  RAM-side  156.7 MB/token
+(b) CPU misses, static+adaptive H=0.80 (H=0.800), CPU 38 GB/s                   12.34 ms    81.0 tok/s  RAM-side  133.7 MB/token
+(b) CPU+PCIe split, static+adaptive H=0.80, 45 GB/s                             11.80 ms    84.8 tok/s  RAM-side  133.7 MB/token
+(b) + L3 prefetch at 45% recall, H=0.80                                         11.26 ms    88.8 tok/s  RAM-side  133.7 MB/token
+(b) 5-bit trunk, 2260 slots static+adaptive (H=0.815), CPU 38                   10.68 ms    93.7 tok/s  RAM-side  123.6 MB/token
+(b) 5-bit trunk, 2260 slots static+adaptive (H=0.815), CPU+PCIe 45              10.17 ms    98.3 tok/s  RAM-side  123.6 MB/token
+(b) 5-bit trunk, 2260 slots static+adaptive (H=0.815), CPU+PCIe 45 + L3 pf 45%   9.68 ms   103.3 tok/s  RAM-side  123.6 MB/token
+(b) floor: perfect overlap, T = max(GPU, RAM/45)                                 8.67 ms   115.4 tok/s  RAM-side  123.6 MB/token

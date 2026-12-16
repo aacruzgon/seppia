@@ -1,0 +1,90 @@
+# Tue 15 Dec 2026 09:16:21 PM EST | 6.12.121+deb13-amd64 | load 1.16 1.59 1.71 | CI jobs 0 | governor powersave | strata engine running: 2
+check: ok
+dram cpus 1 threads 1 MiB 2048: best 39.91 GB/s
+dram cpus 1-3 threads 3 MiB 2048: best 43.87 GB/s
+dram cpus 1-5 threads 5 MiB 2048: best 41.68 GB/s
+dram cpus 0-5 threads 6 MiB 2048: best 41.40 GB/s
+dram cpus 0-7 threads 8 MiB 2048: best 40.94 GB/s
+sync spin ping-pong cpu 1<->2: round trip median 0.100 us p99 0.131 us
+sync futex wake round trip cpu 1->2: median 3.96 us p99 80.40 us
+sync mwaitx round trip cpu 1<->2: median 0.070 us p99 0.190 us
+sync fork-join empty job, 5 threads: median 0.161 us p99 0.201 us
+sync spin ping-pong cpu 1<->9: round trip median 0.070 us p99 0.120 us
+sync futex wake round trip cpu 1->9: median 4.30 us p99 6.12 us
+sync mwaitx round trip cpu 1<->9: median 0.050 us p99 0.170 us
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer set A cpus 0-5 threads 6 m 2 nt 1 mode pf gap 150 us: median 87.1 us (p10 83.6, p90 91.8), 43.5 us/expert, 0.0 GB/s of expert bytes (1.901 MB/expert)
+layer set A cpus 0-5 threads 6 m 2 nt 1 mode pf gap 150 us: median 86.0 us (p10 82.0, p90 91.2), 43.0 us/expert, 0.0 GB/s of expert bytes (1.901 MB/expert)
+layer set A cpus 0-5 threads 6 m 2 nt 1 mode pf gap 150 us: median 85.2 us (p10 80.8, p90 91.6), 42.6 us/expert, 0.0 GB/s of expert bytes (1.901 MB/expert)
+layer set A cpus 0-5 threads 6 m 2 nt 1 mode pf gap 150 us: median 45.9 us (p10 42.7, p90 64.5), 23.0 us/expert, 0.1 GB/s of expert bytes (1.901 MB/expert)
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
+layer CPUS SET(A|B|C) M NT MODE(cold|hot|pf) ITERS GAP_US ARENA_GIB [PF_HINT 0..3]
