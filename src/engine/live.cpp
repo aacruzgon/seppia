@@ -268,6 +268,9 @@ class LiveEngine final : public Engine {
         if (const std::optional<float> hint = runtime_->spec_step_cost_hint(); hint.has_value()) {
             if (!draft_settings.step_cost_ratio.has_value()) draft_settings.step_cost_ratio = hint;
             if (!draft_settings.tree_verify.has_value()) draft_settings.tree_verify = false;
+            if (!draft_settings.suffix_slow_start.has_value()) {
+                draft_settings.suffix_slow_start = true;
+            }
         }
         if (drafter_kind != draft::Kind::none) {
             log::progress("load", "done=0 total=0 label=" +

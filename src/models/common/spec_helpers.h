@@ -460,6 +460,13 @@ class SuffixHybridMixin : public Base {
         aimd_.on_round(proposed_tokens, accepted_tokens);
     }
 
+    void note_round(draft::RoundSource source, int proposed_tokens,
+                    int accepted_tokens) noexcept override {
+        if (source == draft::RoundSource::host_suffix) {
+            note_probe_round(proposed_tokens, accepted_tokens);
+        }
+    }
+
     void reset(Stream stream) override {
         inner_.reset(stream);
         suffix_.reset();
@@ -530,6 +537,7 @@ class SuffixHybridMixin : public Base {
           placeholder_id_(placeholder_id),
           wide_max_tokens_(draft::wide_max_tokens(settings.max_tokens_explicit,
                                                   settings.max_tokens)) {
+        aimd_.set_slow_start(settings.suffix_slow_start.value_or(false));
         if (settings.suffix_corpus_path.has_value()) {
             suffix_.load_corpus(*settings.suffix_corpus_path);
         }
@@ -545,6 +553,10 @@ class SuffixHybridMixin : public Base {
                                                              draft::k_suffix_max_tokens));
         if (m.is_strong()) return m;
         return std::nullopt;
+    }
+
+    void note_probe_round(int proposed_tokens, int accepted_tokens) noexcept {
+        if (proposed_tokens >= 2 && accepted_tokens >= proposed_tokens) aimd_.on_probe_hit();
     }
 
     Inner inner_;

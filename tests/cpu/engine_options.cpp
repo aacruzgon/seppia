@@ -6,6 +6,7 @@
 #include "core/math.h"
 #include "core/os.h"
 #include "core/perf.h"
+#include "core/perf_spec.h"
 #include "engine/options.h"
 #include "inkling2_chat_fixture.h"
 #include "models/qwen4/placement.h"
@@ -785,6 +786,14 @@ void test_perf_state_and_graph_stats() {
     const std::string line = ps.format_summary(sum);
     SEPPIA_TEST_CHECK(line.size() > 700 && line.find(long_reason) != std::string::npos &&
                       line.find("vram=12.00/24.00GiB") != std::string::npos);
+    SEPPIA_TEST_CHECK(line.find("spec_src=") == std::string::npos);
+    perf::record_spec_source(perf::SpecSource::drafter, 7, 3);
+    perf::record_spec_source(perf::SpecSource::drafter, 5, 5);
+    perf::record_spec_source(perf::SpecSource::wide, 15, 2);
+    SEPPIA_TEST_EQ(perf::format_spec_sources(), std::string("draft:2/8/12,wide:1/2/15"));
+    SEPPIA_TEST_CHECK(ps.format_summary(sum).ends_with(" spec_src=draft:2/8/12,wide:1/2/15"));
+    ps.reset_request();
+    SEPPIA_TEST_CHECK(perf::format_spec_sources().empty());
 
     log::clear_recent();
     log::set_console_echo(false);

@@ -296,6 +296,9 @@ Options options_from_env(Options base) {
     if (!env::str("SEPPIA_DRAFT_TREE").empty()) {
         base.drafter.tree_verify = parse_env_bool("SEPPIA_DRAFT_TREE");
     }
+    if (!env::str("SEPPIA_SUFFIX_SLOW_START").empty()) {
+        base.drafter.suffix_slow_start = parse_env_bool("SEPPIA_SUFFIX_SLOW_START");
+    }
     if (const std::string v = env::str("SEPPIA_DRAFT_TOKENS"); !v.empty()) {
         base.drafter.max_tokens = parse::number<int>("SEPPIA_DRAFT_TOKENS", v, v);
         base.drafter.max_tokens_explicit = true;

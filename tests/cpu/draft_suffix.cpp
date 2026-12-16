@@ -739,6 +739,27 @@ void test_suffix_aimd() {
     SEPPIA_TEST_EQ(out[23], 2023);
     SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, aimd, draft::k_suffix_wide_max_tokens, out, 0.0f),
                    64);
+
+    draft::SuffixAimd slow;
+    slow.set_slow_start(true);
+    SEPPIA_TEST_EQ(slow.window_tokens(), draft::k_suffix_aimd_min_tokens);
+    SEPPIA_TEST_CHECK(!slow.allows_fast());
+    SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, slow, draft::k_suffix_wide_max_tokens, out, 0.0f),
+                   draft::k_suffix_aimd_min_tokens);
+    slow.on_probe_hit();
+    SEPPIA_TEST_EQ(slow.window_tokens(), draft::k_suffix_aimd_init_tokens);
+    SEPPIA_TEST_CHECK(slow.allows_fast());
+    SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, slow, draft::k_suffix_wide_max_tokens, out, 0.0f),
+                   32);
+    slow.on_round(16, 16);
+    SEPPIA_TEST_EQ(slow.window_tokens(), 32);
+    slow.on_probe_hit();
+    SEPPIA_TEST_EQ(slow.window_tokens(), 32);
+    slow.reset();
+    SEPPIA_TEST_EQ(slow.window_tokens(), draft::k_suffix_aimd_min_tokens);
+    slow.set_slow_start(false);
+    SEPPIA_TEST_EQ(slow.window_tokens(), draft::k_suffix_aimd_init_tokens);
+    SEPPIA_TEST_CHECK(slow.allows_fast());
 }
 
 void test_bind_verify_proposal() {

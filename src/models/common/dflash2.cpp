@@ -9,6 +9,7 @@
 #include "core/math.h"
 #include "core/os.h"
 #include "core/perf.h"
+#include "core/perf_spec.h"
 #include "core/safetensors.h"
 #include "kernels/blas/blas.h"
 #include "kernels/dense/dense.h"
@@ -927,13 +928,27 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
         SuffixHybridMixin::on_wide_round(proposed_tokens, accepted_tokens);
     }
 
+    void note_round(draft::RoundSource source, int proposed_tokens,
+                    int accepted_tokens) noexcept override {
+        const bool override_round = source == draft::RoundSource::drafter && last_override_ > 0;
+        if (override_round) {
+            perf::record_spec_source(perf::SpecSource::suffix_override, proposed_tokens,
+                                     accepted_tokens);
+        }
+        if (override_round || source == draft::RoundSource::host_suffix) {
+            note_probe_round(proposed_tokens, accepted_tokens);
+        }
+    }
+
     void reset(Stream stream) override {
         tree_wide_win_ = 8;
+        last_override_ = 0;
         SuffixHybridMixin::reset(stream);
     }
 
     void restore_checkpoint(Stream stream) override {
         tree_wide_win_ = 8;
+        last_override_ = 0;
         SuffixHybridMixin::restore_checkpoint(stream);
     }
 
@@ -941,11 +956,13 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
                             Stream stream) override {
         const int32_t anchor_arr[1] = {draft::sanitize_token_id(anchor_token, placeholder_id_)};
         suffix_.append(token_pos, anchor_arr);
+        last_override_ = 0;
         if (tree_mode_enabled_ && inner_.supports_tree_mode()) {
             std::array<int32_t, draft::k_suffix_wide_max_tokens> wide_probe{};
             draft::SuffixWideMatch m{};
             const int wide_k = lookup_tree_wide(wide_probe, &m);
             if (wide_k >= 15) {
+                last_override_ = std::min(wide_k, inner_.max_tokens());
                 return inner_.override_proposal(
                     std::span<const int32_t>(
                         wide_probe.data(),
@@ -966,13 +983,14 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
         const int wide_k =
             draft::lookup_wide_suffix(suffix_, aimd_, wide_max_tokens_, wide_probe, 0.0f);
         if (wide_k >= 15) {
+            last_override_ = std::min(wide_k, inner_.max_tokens());
             return inner_.override_proposal(
-                std::span<const int32_t>(
-                    wide_probe.data(),
-                    static_cast<std::size_t>(std::min(wide_k, inner_.max_tokens()))),
+                std::span<const int32_t>(wide_probe.data(),
+                                         static_cast<std::size_t>(last_override_)),
                 stream);
         }
         if (auto match = lookup_override(temperature)) {
+            last_override_ = match->count;
             return inner_.override_proposal(
                 std::span<const int32_t>(match->tokens, static_cast<std::size_t>(match->count)),
                 stream);
@@ -987,6 +1005,7 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
         SEPPIA_CHECK(!verified_tokens.empty(),
                      "draft::hybrid_dflash2::advance: verified_tokens is empty");
         suffix_.append(first_verified_pos, verified_tokens);
+        last_override_ = 0;
         if (tree_mode_enabled_ && inner_.supports_tree_mode()) {
             std::array<int32_t, draft::k_suffix_wide_max_tokens> wide_probe{};
             draft::SuffixWideMatch m{};
@@ -995,6 +1014,7 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
                 const int commit_rows = static_cast<int>(verified_tokens.size());
                 const int commit_start = first_verified_pos - 1;
                 inner_.commit_taps_only(verified_taps_bf16_dev, commit_rows, commit_start, stream);
+                last_override_ = std::min(wide_k, inner_.max_tokens());
                 return inner_.override_proposal(
                     std::span<const int32_t>(
                         wide_probe.data(),
@@ -1019,16 +1039,17 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
             const int commit_rows = static_cast<int>(verified_tokens.size());
             const int commit_start = first_verified_pos - 1;
             inner_.commit_taps_only(verified_taps_bf16_dev, commit_rows, commit_start, stream);
+            last_override_ = std::min(wide_k, inner_.max_tokens());
             return inner_.override_proposal(
-                std::span<const int32_t>(
-                    wide_probe.data(),
-                    static_cast<std::size_t>(std::min(wide_k, inner_.max_tokens()))),
+                std::span<const int32_t>(wide_probe.data(),
+                                         static_cast<std::size_t>(last_override_)),
                 stream);
         }
         if (auto match = lookup_override(temperature)) {
             const int commit_rows = static_cast<int>(verified_tokens.size());
             const int commit_start = first_verified_pos - 1;
             inner_.commit_taps_only(verified_taps_bf16_dev, commit_rows, commit_start, stream);
+            last_override_ = match->count;
             return inner_.override_proposal(
                 std::span<const int32_t>(match->tokens, static_cast<std::size_t>(match->count)),
                 stream);
@@ -1039,6 +1060,7 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
 
   private:
     int tree_wide_win_ = 8;
+    int last_override_ = 0;
 };
 
 }

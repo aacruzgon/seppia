@@ -40,6 +40,12 @@ enum class Mode : uint8_t {
     greedy_only,
 };
 
+enum class RoundSource : uint8_t {
+    drafter,
+    host_suffix,
+    wide,
+};
+
 struct Settings {
     float min_confidence = 0.8f;
     bool min_confidence_explicit = false;
@@ -50,6 +56,7 @@ struct Settings {
     bool max_tokens_explicit = false;
     std::optional<float> step_cost_ratio;
     std::optional<bool> tree_verify;
+    std::optional<bool> suffix_slow_start;
     weights::DenseFormat weight_format = weights::DenseFormat::bf16;
     std::optional<bool> host_codebooks;
     bool has_dflash2_suffix = true;
@@ -140,6 +147,8 @@ class Drafter {
 
     virtual int wide_draft_tokens(std::span<int32_t>, float) const noexcept { return 0; }
     virtual void on_wide_round(int, int) noexcept {}
+    virtual void note_round(RoundSource /*source*/, int /*proposed_tokens*/,
+                            int /*accepted_tokens*/) noexcept {}
 
     virtual void save_checkpoint(Stream stream) = 0;
     virtual void restore_checkpoint(Stream stream) = 0;
