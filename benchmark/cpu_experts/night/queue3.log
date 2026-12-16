@@ -1,0 +1,136 @@
+-- start nd-c1_5-f1 23:41:04 | load 6.35 5.47 4.45 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 1
+   ready
+[23:41:11.461] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:41:20.924] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 1 PCIe fills per layer
+== seppiacpu-nd-c1_5-f1  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 86.65, "completion_tokens": 512, "ttft_s": 0.381, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 87.32, "completion_tokens": 512, "ttft_s": 0.356, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 92.71, "completion_tokens": 512, "ttft_s": 0.368, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 94.75, "completion_tokens": 512, "ttft_s": 0.329, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2023.7, "prompt_tokens": 16049, "ttft_s": 7.93}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2032.0, "prompt_tokens": 16050, "ttft_s": 7.898}
+  agent: {"test": "agent", "turns": 8, "total_s": 29.2, "first_turn_ttft_s": 8.646, "later_turns_mean_ttft_s": 0.99, "ttfts": [8.646, 0.99, 0.982, 0.999, 0.985, 0.991, 1.007, 0.995], "final_prompt_tokens": 28981, "mean_decode_tps": 88.9}
+== done in 70.2 s
+[23:42:35.013] [info] qwen4: moe-cache hit rate 63.5% (831470 hits, 478066 misses, 81232 CPU-path PCIe fills, 40 layers)
+[23:42:35.013] [info] qwen4: CPU experts served 50254 layer requests, 110117 expert jobs (2.19 per request), pool busy 171.8 us per request, 0 rejected, GPU error flags 0x0
+-- start mtp-c1_5-f1 23:42:36 | load 5.39 5.32 4.49 | CI 0 | free RAM 59 GB | flags: --drafter mtp --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 1
+   ready
+[23:42:43.820] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[23:42:53.292] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 1 PCIe fills per layer
+== seppiacpu-mtp-c1_5-f1  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 84.11, "completion_tokens": 512, "ttft_s": 0.403, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 91.04, "completion_tokens": 512, "ttft_s": 0.368, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 89.09, "completion_tokens": 512, "ttft_s": 0.377, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 100.05, "completion_tokens": 512, "ttft_s": 0.348, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1944.8, "prompt_tokens": 16047, "ttft_s": 8.251}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1951.4, "prompt_tokens": 16047, "ttft_s": 8.223}
+  agent: {"test": "agent", "turns": 8, "total_s": 29.8, "first_turn_ttft_s": 8.994, "later_turns_mean_ttft_s": 1.03, "ttfts": [8.994, 1.029, 1.018, 1.039, 1.02, 1.032, 1.043, 1.033], "final_prompt_tokens": 28968, "mean_decode_tps": 88.2}
+== done in 71.7 s
+[23:44:08.975] [info] qwen4: moe-cache hit rate 61.5% (1079508 hits, 674830 misses, 49987 CPU-path PCIe fills, 40 layers)
+[23:44:08.975] [info] qwen4: CPU experts served 45009 layer requests, 249771 expert jobs (5.55 per request), pool busy 410.8 us per request, 0 rejected, GPU error flags 0x0
+-- start df2-c1_5-f1 23:44:10 | load 3.71 4.86 4.41 | CI 0 | free RAM 59 GB | flags: --drafter dflash2 --drafter-path /home/acruzgon/models/Qwen4-35B-A3B-DFlash2-radixark --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 1
+   ready
+[23:44:17.414] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[23:44:26.881] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 1 PCIe fills per layer
+== seppiacpu-df2-c1_5-f1  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 95.37, "completion_tokens": 512, "ttft_s": 0.404, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 107.47, "completion_tokens": 512, "ttft_s": 0.363, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 75.68, "completion_tokens": 512, "ttft_s": 0.383, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 82.17, "completion_tokens": 512, "ttft_s": 0.345, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1950.2, "prompt_tokens": 16047, "ttft_s": 8.228}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1956.1, "prompt_tokens": 16049, "ttft_s": 8.204}
+  agent: {"test": "agent", "turns": 8, "total_s": 27.9, "first_turn_ttft_s": 8.967, "later_turns_mean_ttft_s": 1.0, "ttfts": [8.967, 1.016, 0.992, 1.013, 0.998, 0.993, 1.009, 0.997], "final_prompt_tokens": 28781, "mean_decode_tps": 89.5}
+== done in 70.3 s
+[23:45:41.511] [info] qwen4: moe-cache hit rate 66.7% (1673807 hits, 835355 misses, 32729 CPU-path PCIe fills, 40 layers)
+[23:45:41.511] [info] qwen4: CPU experts served 31619 layer requests, 309679 expert jobs (9.79 per request), pool busy 740.3 us per request, 0 rejected, GPU error flags 0x0
+-- start nd-c1_5-f2 23:45:43 | load 3.90 4.72 4.41 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 2
+   ready
+[23:45:50.379] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:45:59.817] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 2 PCIe fills per layer
+== seppiacpu-nd-c1_5-f2  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 84.57, "completion_tokens": 512, "ttft_s": 0.378, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 84.3, "completion_tokens": 512, "ttft_s": 0.347, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 89.97, "completion_tokens": 512, "ttft_s": 0.374, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 91.79, "completion_tokens": 512, "ttft_s": 0.323, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2016.8, "prompt_tokens": 16049, "ttft_s": 7.958}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2025.3, "prompt_tokens": 16050, "ttft_s": 7.925}
+  agent: {"test": "agent", "turns": 8, "total_s": 30.3, "first_turn_ttft_s": 8.65, "later_turns_mean_ttft_s": 1.0, "ttfts": [8.65, 0.994, 0.984, 1.005, 0.984, 0.997, 1.01, 0.997], "final_prompt_tokens": 29050, "mean_decode_tps": 86.5}
+== done in 72.1 s
+[23:47:15.862] [info] qwen4: moe-cache hit rate 65.2% (869362 hits, 464268 misses, 125192 CPU-path PCIe fills, 40 layers)
+[23:47:15.862] [info] qwen4: CPU experts served 25959 layer requests, 51802 expert jobs (2.00 per request), pool busy 187.4 us per request, 0 rejected, GPU error flags 0x0
+-- start mtp-c1_5-f2 23:47:18 | load 3.46 4.42 4.34 | CI 0 | free RAM 59 GB | flags: --drafter mtp --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 2
+   ready
+[23:47:25.513] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[23:47:34.969] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 2 PCIe fills per layer
+== seppiacpu-mtp-c1_5-f2  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 89.42, "completion_tokens": 512, "ttft_s": 0.402, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 93.99, "completion_tokens": 512, "ttft_s": 0.364, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 94.21, "completion_tokens": 512, "ttft_s": 0.385, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 100.72, "completion_tokens": 512, "ttft_s": 0.347, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1947.4, "prompt_tokens": 16049, "ttft_s": 8.241}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1952.3, "prompt_tokens": 16049, "ttft_s": 8.221}
+  agent: {"test": "agent", "turns": 8, "total_s": 31.4, "first_turn_ttft_s": 8.961, "later_turns_mean_ttft_s": 1.03, "ttfts": [8.961, 1.027, 1.016, 1.045, 1.024, 1.036, 1.057, 1.037], "final_prompt_tokens": 29089, "mean_decode_tps": 87.4}
+== done in 72.2 s
+[23:48:51.324] [info] qwen4: moe-cache hit rate 62.8% (1137330 hits, 673042 misses, 95706 CPU-path PCIe fills, 40 layers)
+[23:48:51.324] [info] qwen4: CPU experts served 38800 layer requests, 203099 expert jobs (5.23 per request), pool busy 414.8 us per request, 0 rejected, GPU error flags 0x0
+-- start df2-c1_5-f2 23:48:52 | load 3.31 4.07 4.22 | CI 0 | free RAM 59 GB | flags: --drafter dflash2 --drafter-path /home/acruzgon/models/Qwen4-35B-A3B-DFlash2-radixark --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 2
+   ready
+[23:48:59.946] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[23:49:09.418] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 2 PCIe fills per layer
+== seppiacpu-df2-c1_5-f2  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 110.3, "completion_tokens": 512, "ttft_s": 0.4, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 108.02, "completion_tokens": 512, "ttft_s": 0.365, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 86.0, "completion_tokens": 512, "ttft_s": 0.383, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 77.88, "completion_tokens": 512, "ttft_s": 0.341, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1955.8, "prompt_tokens": 16047, "ttft_s": 8.205}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1962.4, "prompt_tokens": 16047, "ttft_s": 8.177}
+  agent: {"test": "agent", "turns": 8, "total_s": 31.8, "first_turn_ttft_s": 8.933, "later_turns_mean_ttft_s": 1.02, "ttfts": [8.933, 1.009, 1.015, 1.031, 1.012, 1.019, 1.031, 1.008], "final_prompt_tokens": 29067, "mean_decode_tps": 86.6}
+== done in 72.9 s
+[23:50:26.531] [info] qwen4: moe-cache hit rate 69.5% (1979154 hits, 868315 misses, 73776 CPU-path PCIe fills, 40 layers)
+[23:50:26.531] [info] qwen4: CPU experts served 34115 layer requests, 302666 expert jobs (8.87 per request), pool busy 686.5 us per request, 0 rejected, GPU error flags 0x0
+-- start nd-c1_5-f3 23:50:27 | load 4.05 4.10 4.21 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 3
+   ready
+[23:50:35.306] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:50:46.027] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 3 PCIe fills per layer
+== seppiacpu-nd-c1_5-f3  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 81.78, "completion_tokens": 512, "ttft_s": 0.373, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 81.25, "completion_tokens": 512, "ttft_s": 0.35, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 86.84, "completion_tokens": 512, "ttft_s": 0.372, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 89.96, "completion_tokens": 512, "ttft_s": 0.327, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2018.7, "prompt_tokens": 16049, "ttft_s": 7.95}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2028.7, "prompt_tokens": 16050, "ttft_s": 7.911}
+  agent: {"test": "agent", "turns": 8, "total_s": 26.0, "first_turn_ttft_s": 8.646, "later_turns_mean_ttft_s": 0.97, "ttfts": [8.646, 0.985, 0.963, 0.981, 0.96, 0.962, 0.974, 0.966], "final_prompt_tokens": 28749, "mean_decode_tps": 85.8}
+== done in 68.5 s
+[23:51:58.249] [info] qwen4: moe-cache hit rate 64.3% (783055 hits, 434419 misses, 128575 CPU-path PCIe fills, 40 layers)
+[23:51:58.249] [info] qwen4: CPU experts served 10932 layer requests, 19888 expert jobs (1.82 per request), pool busy 195.4 us per request, 0 rejected, GPU error flags 0x0
+-- start mtp-c1_5-f3 23:51:59 | load 4.03 4.11 4.21 | CI 0 | free RAM 59 GB | flags: --drafter mtp --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 3
+   ready
+[23:52:06.898] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[23:52:16.347] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 3 PCIe fills per layer
+== seppiacpu-mtp-c1_5-f3  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 88.83, "completion_tokens": 512, "ttft_s": 0.401, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 93.4, "completion_tokens": 512, "ttft_s": 0.361, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 88.6, "completion_tokens": 512, "ttft_s": 0.388, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 89.79, "completion_tokens": 512, "ttft_s": 0.346, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1946.9, "prompt_tokens": 16049, "ttft_s": 8.243}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1961.4, "prompt_tokens": 16048, "ttft_s": 8.182}
+  agent: {"test": "agent", "turns": 8, "total_s": 31.8, "first_turn_ttft_s": 8.946, "later_turns_mean_ttft_s": 1.03, "ttfts": [8.946, 1.03, 1.021, 1.039, 1.028, 1.039, 1.051, 1.034], "final_prompt_tokens": 29094, "mean_decode_tps": 84.1}
+== done in 73.5 s
+[23:53:34.036] [info] qwen4: moe-cache hit rate 63.3% (1152646 hits, 667609 misses, 135988 CPU-path PCIe fills, 40 layers)
+[23:53:34.036] [info] qwen4: CPU experts served 32701 layer requests, 159763 expert jobs (4.89 per request), pool busy 428.2 us per request, 0 rejected, GPU error flags 0x0
+-- start df2-c1_5-f3 23:53:36 | load 4.15 4.12 4.20 | CI 0 | free RAM 59 GB | flags: --drafter dflash2 --drafter-path /home/acruzgon/models/Qwen4-35B-A3B-DFlash2-radixark --kv-host-budget 6gb --cpu-experts 1-5 --cpu-expert-fills 3
+   ready
+[23:53:43.408] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[23:53:52.835] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 3 PCIe fills per layer
+== seppiacpu-df2-c1_5-f3  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 113.85, "completion_tokens": 512, "ttft_s": 0.395, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 114.58, "completion_tokens": 512, "ttft_s": 0.367, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 79.63, "completion_tokens": 512, "ttft_s": 0.383, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 83.32, "completion_tokens": 512, "ttft_s": 0.349, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1954.6, "prompt_tokens": 16048, "ttft_s": 8.21}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1965.6, "prompt_tokens": 16047, "ttft_s": 8.164}
+  agent: {"test": "agent", "turns": 8, "total_s": 29.9, "first_turn_ttft_s": 8.946, "later_turns_mean_ttft_s": 1.01, "ttfts": [8.946, 1.007, 1.006, 1.023, 1.017, 1.008, 1.032, 1.011], "final_prompt_tokens": 28959, "mean_decode_tps": 91.9}
+== done in 70.5 s
+[23:55:07.758] [info] qwen4: moe-cache hit rate 69.8% (1906700 hits, 825676 misses, 102164 CPU-path PCIe fills, 40 layers)
+[23:55:07.758] [info] qwen4: CPU experts served 29739 layer requests, 246585 expert jobs (8.29 per request), pool busy 673.2 us per request, 0 rejected, GPU error flags 0x0
+queue3 done 23:55:09

@@ -1,0 +1,22 @@
+[23:59:14.650] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:59:24.069] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[23:59:24.071] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 0 PCIe fills and 2 prefetches per layer
+[23:59:24.631] [info] qwen4: kv-grow VMM 16384/200128 tokens mapped (120/649 MiB)
+  . : = +###   sfumato - seppia v0.7.0  ready in 19.1 s
+   : = +####   model      qwen4 | dense=q5_k expert=q4_k/q5_k | kv seal2
+  . : = +###   gpu        RTX 3070 (sm_86, 7.7 GB) | 200,128 tok
+   : = +####   drafter    no drafter | parking 6.0 GB
+  . : = +###   listen     http://127.0.0.1:8091
+               license    BUSL-1.1 (free < $1M) | enterprise@scrapegraphai.com
+[23:59:26.591] [info] API key required on /v1/* routes
+[23:59:26.591] [info] sampling defaults (gguf general.sampling): temperature=1.00 top_p=0.95 top_k=20 min_p=0.00 presence_penalty=0.00 frequency_penalty=0.00 repeat_penalty=1.00 repeat_last_n=0
+start id=chatcmpl-f646d46f2ba94ecdd0e616982dec5941 prompt=35
+[seppia:perf] decode_graph=ON(replays=159) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=35 generated=160 accept=0.00/rnd prefill=0.431s decode=2.463s ttft=0.431s total=2.894s vram=7.32/7.68GiB
+request id=chatcmpl-f646d46f2ba94ecdd0e616982dec5941 reuse=none reused=0 prefilled=35 generated=160 prefill_s=0.431 decode_s=2.463
+chat id=chatcmpl-f646d46f2ba94ecdd0e616982dec5941 prompt=35 completion=160 finish=length queued_s=0.000 ttft_s=0.431 tok_s=64.6
+start id=chatcmpl-5999d8d5980e68d178f5e1751fe2c94f prompt=34
+chat id=chatcmpl-5999d8d5980e68d178f5e1751fe2c94f prompt=34 completion=63 finish=stop queued_s=0.000 ttft_s=0.224 tok_s=69.2
+[seppia:perf] decode_graph=ON(replays=62) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=34 generated=63 accept=0.00/rnd prefill=0.224s decode=0.896s ttft=0.224s total=1.120s vram=7.32/7.68GiB
+request id=chatcmpl-5999d8d5980e68d178f5e1751fe2c94f reuse=none reused=0 prefilled=34 generated=63 prefill_s=0.224 decode_s=0.896
+[23:59:31.961] [info] qwen4: moe-cache hit rate 76.8% (59157 hits, 17822 misses, 0 CPU-path PCIe fills, 10249 prefetches, 40 layers)
+[23:59:31.961] [info] qwen4: CPU experts served 6135 layer requests, 13106 expert jobs (2.14 per request), pool busy 163.0 us per request, 0 rejected, GPU error flags 0x0

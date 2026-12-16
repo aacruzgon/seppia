@@ -165,9 +165,7 @@ void quant_q8k(const float* x, BlockQ8K* y, int n) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // AVX2 dots: one weight row (nb super-blocks) against nt q8_K activations; the weight block is unpacked once for all tokens.
-// ---------------------------------------------------------------------------------------------------------------------
 template <int NT>
 inline void dot_q4k(const uint8_t* row, int nb, const BlockQ8K* const* act, float* res) {
     const __m256i m4 = _mm256_set1_epi8(0xF);
@@ -480,9 +478,7 @@ void fill_blocks(int fmt, uint8_t* p, size_t nblocks, std::mt19937_64& rng) {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // Expert geometry and the arena
-// ---------------------------------------------------------------------------------------------------------------------
 struct Geo {
     int gu_fmt, d_fmt;
     size_t gu_row, d_row, up_off, down_off, bytes;
@@ -531,9 +527,7 @@ int check_cmd() {
     return fails ? 1 : 0;
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
 // The pool: one job per layer = m experts x nt tokens. Phase A gate/up rows, spin barrier, phase B down rows by output row.
-// ---------------------------------------------------------------------------------------------------------------------
 struct alignas(64) Line {
     std::atomic<uint32_t> v{0};
 };

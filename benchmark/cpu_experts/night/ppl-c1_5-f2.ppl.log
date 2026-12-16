@@ -1,0 +1,8 @@
+[2026-12-16 00:31:59.251] [info] qwen4: moe-cache 58/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[2026-12-16 00:32:08.727] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[2026-12-16 00:32:08.729] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 2 PCIe fills per layer
+[2026-12-16 00:37:39.081] [info] qwen4: moe-cache hit rate 81.4% (6325639 hits, 1446959 misses, 996018 CPU-path PCIe fills, 40 layers)
+[2026-12-16 00:37:39.081] [info] qwen4: CPU experts served 202034 layer requests, 380265 expert jobs (1.88 per request), pool busy 176.2 us per request, 0 rejected, GPU error flags 0x0
+domain                     docs     tokens     mean_nll          ppl
+prose                         1      24000     0.680405     1.974677
+OVERALL                       1      24000     0.680405     1.974677  (330.35s, 72.7 tok/s, mode=decode, win=4096, stride=2048)

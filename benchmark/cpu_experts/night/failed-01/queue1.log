@@ -1,0 +1,103 @@
+-- start smoke-mtp-c15 22:51:17 | load 1.95 2.04 2.59 | CI 0 | free RAM 59 GB | flags: --drafter mtp --kv-host-budget 6gb --cpu-experts 1-5
+   ready
+[22:51:24.999] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[22:51:34.450] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+# Fibonacci Function in Python
+
+Here are a few approaches to compute the n-th Fibonacci number:
+
+## Iterative Approach (Recommended)
+
+```python
+def fibonacci(n):
+    """Return the n-th Fibonacci number (0-indexed).
+    
+    Args:
+        n: The index of the Fibonacci number to compute.
+        
+    Returns:
+        The n-th Fibonacci number.
+        
+    Raises:
+        ValueError: If n is negative.
+    """
+    if n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if n <= 1:
+        return n
+    
+    a, b = 0, 1
+    for _ in range(2, n + 1):
+        a, b
+{'prompt_tokens': 35, 'completion_tokens': 160, 'total_tokens': 195, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+The sky appears blue because molecules in Earth's atmosphere scatter shorter wavelengths of sunlight—particularly blue and violet—more effectively than longer wavelengths like red and orange, a phenomenon known as Rayleigh scattering. Our eyes are more sensitive to blue than violet, which is why we perceive the sky as blue rather than violet.
+{'prompt_tokens': 34, 'completion_tokens': 63, 'total_tokens': 97, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+[22:51:34.450] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=63) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=35 generated=160 accept=1.52/rnd prefill=0.474s decode=2.681s ttft=0.474s total=3.155s vram=7.26/7.68GiB
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=30) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=34 generated=63 accept=1.07/rnd prefill=0.243s decode=1.091s ttft=0.243s total=1.334s vram=7.26/7.68GiB
+[22:51:42.885] [info] qwen4: moe-cache hit rate 46.7% (54831 hits, 62468 misses, 40 layers)
+[22:51:42.885] [info] qwen4: CPU experts served 3712 layer requests, 41156 expert jobs (11.09 per request), pool busy 775.1 us per request, 0 rejected, GPU error flags 0x0
+-- start smoke-df2-c15 22:51:45 | load 2.65 2.18 2.62 | CI 0 | free RAM 59 GB | flags: --drafter dflash2 --drafter-path /home/acruzgon/models/Qwen4-35B-A3B-DFlash2-radixark --kv-host-budget 6gb --cpu-experts 1-5
+   ready
+[22:51:52.755] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[22:52:02.230] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+# Python function to return the n-th Fibonacci number
+
+```python
+def fibonacci(n):
+    """
+    Return the n-th Fibonacci number.
+    
+    Args:
+        n: The position in the Fibonacci sequence (0-indexed).
+           F(0) = 0, F(1) = 1, F(2) = 1, F(3) = 2, ...
+    
+    Returns:
+        The n-th Fibonacci number.
+    
+    Raises:
+        ValueError: If n is negative.
+    """
+    if n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if n <= 1:
+        return n
+    
+    a, b = 0, 1
+{'prompt_tokens': 35, 'completion_tokens': 160, 'total_tokens': 195, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+The sky appears blue because molecules in Earth's atmosphere scatter shorter wavelengths of sunlight—particularly blue light—more effectively than longer wavelengths like red, a phenomenon known as Rayleigh scattering. This scattered blue light reaches our eyes from all directions, giving the sky its characteristic blue hue during clear daytime conditions.
+{'prompt_tokens': 34, 'completion_tokens': 60, 'total_tokens': 94, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+[22:52:02.230] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=29) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=35 generated=160 accept=4.52/rnd prefill=0.472s decode=82.565s ttft=0.472s total=83.037s vram=7.06/7.68GiB
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=23) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=34 generated=60 accept=1.65/rnd prefill=0.243s decode=1.833s ttft=0.243s total=2.076s vram=7.06/7.68GiB
+[22:53:31.339] [info] qwen4: moe-cache hit rate 34.4% (47959 hits, 91420 misses, 40 layers)
+[22:53:31.339] [info] qwen4: CPU experts served 2041 layer requests, 43312 expert jobs (21.22 per request), pool busy 1895.4 us per request, 0 rejected, GPU error flags 0x1
+-- start bench 22:53:32 | load 2.51 2.30 2.62 | CI 0 | free RAM 59 GB | flags: x --drafter none --kv-host-budget 6gb
+   EXITED during start
+usage: seppia serve [MODEL] [options]
+seppia serve: error: unrecognized arguments: x
+-- start bench 22:53:33 | load 2.51 2.30 2.62 | CI 0 | free RAM 59 GB | flags: x --drafter none --kv-host-budget 6gb --cpu-experts 1-5
+   EXITED during start
+usage: seppia serve [MODEL] [options]
+seppia serve: error: unrecognized arguments: x
+-- start bench 22:53:34 | load 2.51 2.30 2.62 | CI 0 | free RAM 59 GB | flags: x --drafter none --kv-host-budget 6gb --cpu-experts 1-6
+   EXITED during start
+usage: seppia serve [MODEL] [options]
+seppia serve: error: unrecognized arguments: x
+-- start bench 22:53:35 | load 2.31 2.27 2.60 | CI 0 | free RAM 59 GB | flags: x --drafter none --kv-host-budget 6gb --cpu-experts 1-7
+   EXITED during start
+usage: seppia serve [MODEL] [options]
+seppia serve: error: unrecognized arguments: x
+-- start bench 22:53:36 | load 2.31 2.27 2.60 | CI 0 | free RAM 59 GB | flags: x --drafter none --kv-host-budget 6gb --cpu-experts 1-5,9-13
+   EXITED during start
+usage: seppia serve [MODEL] [options]
+seppia serve: error: unrecognized arguments: x
+-- ppl ppl 22:53:38 flags: x
+rc=2
+usage: seppia ppl [MODEL] [options]
+seppia ppl: error: unrecognized arguments: x
+-- ppl ppl 22:53:38 flags: x --cpu-experts 1-5
+rc=2
+usage: seppia ppl [MODEL] [options]
+seppia ppl: error: unrecognized arguments: x
+queue1 done 22:53:38

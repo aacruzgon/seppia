@@ -1,0 +1,43 @@
+{
+  "model": "/home/acruzgon/models/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL-trunk5/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf",
+  "corpus": "/home/acruzgon/models/qwen4-bench/seppia/ppl-corpus.json",
+  "mode": "decode",
+  "prefill_eval_stride": 0,
+  "prefill_tail_tokens": 0,
+  "prefill_tokens_processed": 21056,
+  "corpus_token_ids_fnv1a64": "40b71ab79e90edcf",
+  "vocab_size": 248320,
+  "window": 4096,
+  "stride": 2048,
+  "docs": 1,
+  "tokens": 24000,
+  "sum_nll": 16329.71995564755,
+  "mean_nll": 0.6804049981519812,
+  "ppl": 1.974677310967264,
+  "elapsed_s": 330.346164345,
+  "tok_per_s": 72.65106300715327,
+  "domains": [
+    {
+      "domain": "prose",
+      "docs": 1,
+      "tokens": 24000,
+      "sum_nll": 16329.71995564755,
+      "mean_nll": 0.6804049981519812,
+      "ppl": 1.974677310967264
+    }
+  ],
+  "documents": [
+    {
+      "index": 0,
+      "id": "0",
+      "domain": "prose",
+      "total_tokens": 32086,
+      "token_ids_fnv1a64": "4e6df5ebae8e53e7",
+      "eval_start": 1,
+      "scored_tokens": 24000,
+      "sum_nll": 16329.71995564755,
+      "mean_nll": 0.6804049981519812,
+      "ppl": 1.974677310967264
+    }
+  ]
+}

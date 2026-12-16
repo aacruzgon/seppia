@@ -1,0 +1,34 @@
+[00:03:01.641] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[00:03:11.054] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[00:03:11.056] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 0 PCIe fills and 0 prefetches per layer
+[00:03:11.562] [info] qwen4: kv-grow VMM 16384/200128 tokens mapped (120/649 MiB)
+  . : = +###   sfumato - seppia v0.7.0  ready in 18.9 s
+   : = +####   model      qwen4 | dense=q5_k expert=q4_k/q5_k | kv seal2
+  . : = +###   gpu        RTX 3070 (sm_86, 7.7 GB) | 200,128 tok
+   : = +####   drafter    no drafter | parking 6.0 GB
+  . : = +###   listen     http://127.0.0.1:8091
+               license    BUSL-1.1 (free < $1M) | enterprise@scrapegraphai.com
+[00:03:13.476] [info] API key required on /v1/* routes
+[00:03:13.476] [info] sampling defaults (gguf general.sampling): temperature=1.00 top_p=0.95 top_k=20 min_p=0.00 presence_penalty=0.00 frequency_penalty=0.00 repeat_penalty=1.00 repeat_last_n=0
+start id=chatcmpl-0874e8f1528f0d1a479bcd010ec6dd49 prompt=42
+chat id=chatcmpl-0874e8f1528f0d1a479bcd010ec6dd49 prompt=42 completion=3 finish=stop queued_s=0.000 ttft_s=0.514 tok_s=22.4
+[seppia:perf] decode_graph=ON(replays=2) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=42 generated=3 accept=0.00/rnd prefill=0.514s decode=0.089s ttft=0.514s total=0.603s vram=7.32/7.68GiB
+request id=chatcmpl-0874e8f1528f0d1a479bcd010ec6dd49 reuse=none reused=0 prefilled=42 generated=3 prefill_s=0.514 decode_s=0.089
+start id=chatcmpl-4aad7630241b87284af9878b721f47b4 prompt=77
+[seppia:perf] decode_graph=ON(replays=511) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=77 generated=512 accept=0.00/rnd prefill=0.377s decode=6.094s ttft=0.377s total=6.471s vram=7.32/7.68GiB
+request id=chatcmpl-4aad7630241b87284af9878b721f47b4 reuse=none reused=0 prefilled=77 generated=512 prefill_s=0.377 decode_s=6.094
+chat id=chatcmpl-4aad7630241b87284af9878b721f47b4 prompt=77 completion=512 finish=length queued_s=0.000 ttft_s=0.377 tok_s=83.8
+start id=chatcmpl-2e35d99b932549d801b9ec636dff0e92 prompt=78
+[seppia:perf] decode_graph=ON(replays=511) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=78 generated=512 accept=0.00/rnd prefill=0.353s decode=6.060s ttft=0.353s total=6.413s vram=7.32/7.68GiB
+request id=chatcmpl-2e35d99b932549d801b9ec636dff0e92 reuse=none reused=0 prefilled=78 generated=512 prefill_s=0.353 decode_s=6.060
+chat id=chatcmpl-2e35d99b932549d801b9ec636dff0e92 prompt=78 completion=512 finish=length queued_s=0.000 ttft_s=0.353 tok_s=84.3
+start id=chatcmpl-5d5bf17fa727f506b196c9d5c214de52 prompt=80
+[seppia:perf] decode_graph=ON(replays=511) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=80 generated=512 accept=0.00/rnd prefill=0.360s decode=5.723s ttft=0.360s total=6.082s vram=7.32/7.68GiB
+request id=chatcmpl-5d5bf17fa727f506b196c9d5c214de52 reuse=none reused=0 prefilled=80 generated=512 prefill_s=0.360 decode_s=5.723
+chat id=chatcmpl-5d5bf17fa727f506b196c9d5c214de52 prompt=80 completion=512 finish=length queued_s=0.000 ttft_s=0.360 tok_s=89.3
+start id=chatcmpl-2c80e85a0c64951c2529e7ffa3930839 prompt=79
+[seppia:perf] decode_graph=ON(replays=511) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=79 generated=512 accept=0.00/rnd prefill=0.323s decode=5.463s ttft=0.323s total=5.786s vram=7.32/7.68GiB
+request id=chatcmpl-2c80e85a0c64951c2529e7ffa3930839 reuse=none reused=0 prefilled=79 generated=512 prefill_s=0.323 decode_s=5.463
+chat id=chatcmpl-2c80e85a0c64951c2529e7ffa3930839 prompt=79 completion=512 finish=length queued_s=0.000 ttft_s=0.323 tok_s=93.5
+[00:03:39.467] [info] qwen4: moe-cache hit rate 78.8% (533683 hits, 143291 misses, 0 CPU-path PCIe fills, 0 prefetches, 40 layers)
+[00:03:39.467] [info] qwen4: CPU experts served 56081 layer requests, 126766 expert jobs (2.26 per request), pool busy 173.5 us per request, 0 rejected, GPU error flags 0x0

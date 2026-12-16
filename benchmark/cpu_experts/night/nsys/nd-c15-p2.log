@@ -1,0 +1,27 @@
+[23:59:53.357] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[00:00:02.796] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[00:00:02.799] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 0 PCIe fills and 2 prefetches per layer
+[00:00:03.415] [info] qwen4: kv-grow VMM 16384/196048 tokens mapped (120/636 MiB)
+  . : = +###   sfumato - seppia v0.7.0  ready in 19.2 s
+   : = +####   model      qwen4 | dense=q5_k expert=q4_k/q5_k | kv seal2
+  . : = +###   gpu        RTX 3070 (sm_86, 7.7 GB) | 196,048 tok
+   : = +####   drafter    no drafter | parking 6.0 GB
+  . : = +###   listen     http://127.0.0.1:8091
+               license    BUSL-1.1 (free < $1M) | enterprise@scrapegraphai.com
+[00:00:05.390] [info] API key required on /v1/* routes
+[00:00:05.390] [info] sampling defaults (gguf general.sampling): temperature=1.00 top_p=0.95 top_k=20 min_p=0.00 presence_penalty=0.00 frequency_penalty=0.00 repeat_penalty=1.00 repeat_last_n=0
+start id=chatcmpl-f8bbdc2bd95a2fc9f25ddff733532d0b prompt=37
+[seppia:perf] decode_graph=ON(replays=63) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=37 generated=64 accept=0.00/rnd prefill=0.597s decode=1.051s ttft=0.597s total=1.648s vram=7.33/7.68GiB
+request id=chatcmpl-f8bbdc2bd95a2fc9f25ddff733532d0b reuse=none reused=0 prefilled=37 generated=64 prefill_s=0.597 decode_s=1.051
+chat id=chatcmpl-f8bbdc2bd95a2fc9f25ddff733532d0b prompt=37 completion=64 finish=length queued_s=0.000 ttft_s=0.597 tok_s=60.0
+start id=chatcmpl-1110e89378e7c5cecb31243f89a06775 prompt=37
+[seppia:perf] decode_graph=ON(replays=255) spec_graph=N/A l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=checkpoint reused=37 prefilled=0 generated=256 accept=0.00/rnd prefill=0.000s decode=3.948s ttft=0.000s total=3.948s vram=7.33/7.68GiB
+request id=chatcmpl-1110e89378e7c5cecb31243f89a06775 reuse=checkpoint reused=37 prefilled=0 generated=256 prefill_s=0.000 decode_s=3.948
+chat id=chatcmpl-1110e89378e7c5cecb31243f89a06775 prompt=37 completion=256 finish=length queued_s=0.000 ttft_s=0.000 tok_s=64.6
+[00:00:11.569] [info] qwen4: moe-cache hit rate 81.7% (85787 hits, 19251 misses, 0 CPU-path PCIe fills, 13979 prefetches, 40 layers)
+[00:00:11.569] [info] qwen4: CPU experts served 8201 layer requests, 16649 expert jobs (2.03 per request), pool busy 161.8 us per request, 0 rejected, GPU error flags 0x0
+Collecting data...
+Generating '/tmp/nsys-report-2d32.qdstrm'
+[1/1] [0%                          ] nd-c15-p2.nsys-rep[1/1] [0%                          ] nd-c15-p2.nsys-rep[1/1] [0%                          ] nd-c15-p2.nsys-rep[1/1] [5%                          ] nd-c15-p2.nsys-rep[1/1] [9%                          ] nd-c15-p2.nsys-rep[1/1] [11%                         ] nd-c15-p2.nsys-rep[1/1] [14%                         ] nd-c15-p2.nsys-rep[1/1] [=16%                        ] nd-c15-p2.nsys-rep[1/1] [==18%                       ] nd-c15-p2.nsys-rep[1/1] [==21%                       ] nd-c15-p2.nsys-rep[1/1] [===23%                      ] nd-c15-p2.nsys-rep[1/1] [====25%                     ] nd-c15-p2.nsys-rep[1/1] [====28%                     ] nd-c15-p2.nsys-rep[1/1] [=====30%                    ] nd-c15-p2.nsys-rep[1/1] [=====32%                    ] nd-c15-p2.nsys-rep[1/1] [======35%                   ] nd-c15-p2.nsys-rep[1/1] [=======37%                  ] nd-c15-p2.nsys-rep[1/1] [=======39%                  ] nd-c15-p2.nsys-rep[1/1] [========41%                 ] nd-c15-p2.nsys-rep[1/1] [=========44%                ] nd-c15-p2.nsys-rep[1/1] [=========46%                ] nd-c15-p2.nsys-rep[1/1] [==========48%               ] nd-c15-p2.nsys-rep[1/1] [===========51%              ] nd-c15-p2.nsys-rep[1/1] [===========53%              ] nd-c15-p2.nsys-rep[1/1] [========================100%] nd-c15-p2.nsys-rep[1/1] [========================100%] nd-c15-p2.nsys-rep
+Generated:
+	/home/acruzgon/.claude/rex-agent/share/seppia-cpu/night/nsys/nd-c15-p2.nsys-rep

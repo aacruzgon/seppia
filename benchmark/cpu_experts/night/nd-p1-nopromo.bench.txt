@@ -1,0 +1,6 @@
+== seppiacpu-nd-p1-nopromo  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 75.76, "completion_tokens": 512, "ttft_s": 0.378, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 71.91, "completion_tokens": 512, "ttft_s": 0.352, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 80.17, "completion_tokens": 512, "ttft_s": 0.37, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 82.58, "completion_tokens": 512, "ttft_s": 0.33, "reasoning_chars": 0}
+== done in 28.5 s

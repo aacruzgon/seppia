@@ -1,0 +1,354 @@
+diff --git a/include/seppia/engine.h b/include/seppia/engine.h
+index 88a1b33..a4a75a9 100644
+--- a/include/seppia/engine.h
++++ b/include/seppia/engine.h
+@@ -212,6 +212,7 @@ struct Options {
+     std::optional<std::size_t> moe_host_bytes;
+     std::vector<int> cpu_expert_cores;
+     int cpu_expert_gpu_fills = 0;
++    int cpu_expert_prefetch = 0;
+     gpu::Preset preset = gpu::Preset::auto_pick;
+     gpu::Overrides overrides{};
+     weights::LayerOverrides weight_overrides{};
+diff --git a/src/cli/args.cpp b/src/cli/args.cpp
+index e8650b4..f30c3c9 100644
+--- a/src/cli/args.cpp
++++ b/src/cli/args.cpp
+@@ -527,6 +527,10 @@ void add_engine_flags(ArgParser& ap, EngineFlags& f) {
+                        "with --cpu-experts: non-resident experts per layer copied to VRAM over PCIe "
+                        "while the CPU computes the rest (0-4, default 0)",
+                        &f.cpu_expert_fills);
++    ap.advanced_option("--cpu-expert-prefetch", "N",
++                       "with --cpu-experts: route the next layer from this layer's input and copy up to N "
++                       "predicted non-resident experts to VRAM ahead of time (0-4, default 0)",
++                       &f.cpu_expert_prefetch);
+     ap.advanced_option("--min-confidence", "F",
+                        "minimum draft token probability threshold [0, 1] (0 disables adaptive cutoff)",
+                        &f.min_confidence);
+@@ -704,6 +708,9 @@ Options build_engine_options(const ArgParser& ap, const EngineFlags& f, bool def
+     if (ap.given("--cpu-expert-fills")) {
+         opt.cpu_expert_gpu_fills = parse_expert_fills("--cpu-expert-fills", f.cpu_expert_fills);
+     }
++    if (ap.given("--cpu-expert-prefetch")) {
++        opt.cpu_expert_prefetch = parse_expert_fills("--cpu-expert-prefetch", f.cpu_expert_prefetch);
++    }
+     bool kv_disk_disabled = false;
+     if (ap.given("--kv-disk")) {
+         const std::string v = parse::ascii_lower(f.kv_disk);
+diff --git a/src/cli/args.h b/src/cli/args.h
+index ecd9d00..47a84d9 100644
+--- a/src/cli/args.h
++++ b/src/cli/args.h
+@@ -147,6 +147,7 @@ struct EngineFlags {
+     std::string moe_host_mb;
+     std::string cpu_experts;
+     std::string cpu_expert_fills;
++    std::string cpu_expert_prefetch;
+     std::string kv_disk;
+     std::string kv_disk_budget;
+     int min_park_tokens = 256;
+diff --git a/src/engine/live.cpp b/src/engine/live.cpp
+index c5c192d..29201fa 100644
+--- a/src/engine/live.cpp
++++ b/src/engine/live.cpp
+@@ -79,6 +79,7 @@ models::RuntimeConfig make_runtime_config(const ResolvedOptions& resolved, const
+     cfg.moe_host_bytes = resolved.options.moe_host_bytes;
+     cfg.cpu_expert_cores = resolved.options.cpu_expert_cores;
+     cfg.cpu_expert_gpu_fills = resolved.options.cpu_expert_gpu_fills;
++    cfg.cpu_expert_prefetch = resolved.options.cpu_expert_prefetch;
+     return cfg;
+ }
+ 
+diff --git a/src/engine/options.cpp b/src/engine/options.cpp
+index 3e97edb..82e6640 100644
+--- a/src/engine/options.cpp
++++ b/src/engine/options.cpp
+@@ -330,6 +330,9 @@ Options options_from_env(Options base) {
+     if (const std::string v = env::str("SEPPIA_CPU_EXPERT_FILLS"); !v.empty()) {
+         base.cpu_expert_gpu_fills = parse_expert_fills("SEPPIA_CPU_EXPERT_FILLS", v);
+     }
++    if (const std::string v = env::str("SEPPIA_CPU_EXPERT_PREFETCH"); !v.empty()) {
++        base.cpu_expert_prefetch = parse_expert_fills("SEPPIA_CPU_EXPERT_PREFETCH", v);
++    }
+     if (const std::string v = env::str("SEPPIA_LAYER_POLICY"); !v.empty()) {
+         auto saved_dir = base.weight_overrides.quant_override_dir;
+         base.weight_overrides = weights::parse_overrides(v);
+diff --git a/src/kernels/moe/cache.h b/src/kernels/moe/cache.h
+index afb1b53..249ceba 100644
+--- a/src/kernels/moe/cache.h
++++ b/src/kernels/moe/cache.h
+@@ -28,6 +28,7 @@ struct Stats {
+     unsigned long long hits = 0;
+     unsigned long long misses = 0;
+     unsigned long long fill_jobs = 0;
++    unsigned long long prefetch_jobs = 0;
+ };
+ 
+ struct Table {
+diff --git a/src/kernels/moe/handoff.cu b/src/kernels/moe/handoff.cu
+index 213f719..d35d790 100644
+--- a/src/kernels/moe/handoff.cu
++++ b/src/kernels/moe/handoff.cu
+@@ -251,6 +251,56 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
+     }
+ }
+ 
++__global__ void __launch_bounds__(k_threads)
++prefetch_kernel(cache::Table t, const int32_t* __restrict__ idx, const float* __restrict__ wts, int n,
++                int max_fills) {
++    __shared__ float score[k_max_experts];
++    __shared__ unsigned long long warp_min[k_threads / 32];
++    const int tid = static_cast<int>(threadIdx.x);
++    const int lane = tid & 31;
++    const int warp = tid >> 5;
++    const uint32_t clock = t.ctl[0] + 1u;
++    const int live = static_cast<int>(t.ctl[3]);
++    if (tid < t.experts) score[tid] = 0.0f;
++    __syncthreads();
++    if (tid < n) {
++        const int e = idx[tid];
++        atomicAdd(&score[e], fmaxf(wts[tid], 1e-20f));
++        const int slot = t.expert_slot[e];
++        if (slot >= 0) t.slot_stamp[slot] = clock;
++    }
++    __syncthreads();
++    bool cand = tid < t.experts && score[tid] > 0.0f && t.expert_slot[tid] < 0;
++    int fills = 0;
++    for (; fills < max_fills; ++fills) {
++        unsigned long long ck = ~0ull;
++        if (cand) {
++            ck = (static_cast<unsigned long long>(0xffffffffu - __float_as_uint(score[tid])) << 32) |
++                 static_cast<unsigned>(tid);
++        }
++        ck = block_min_u64(ck, warp_min, lane, warp);
++        const unsigned long long vk = block_min_u64(victim_key(t, tid, live, clock), warp_min, lane, warp);
++        if (ck == ~0ull || vk == ~0ull) break;
++        const int e = static_cast<int>(ck & 0xffffffffu);
++        if (tid == 0) {
++            const int v = static_cast<int>(vk & 0xffffffffu);
++            const int old = t.slot_expert[v];
++            if (old >= 0) t.expert_slot[old] = -1;
++            t.expert_slot[e] = v;
++            t.slot_expert[v] = e;
++            t.slot_stamp[v] = clock;
++            t.job_slot[fills] = v;
++            t.job_expert[fills] = e;
++        }
++        if (tid == e) cand = false;
++        __syncthreads();
++    }
++    if (tid == 0) {
++        t.ctl[2] = static_cast<uint32_t>(fills);
++        t.stats->prefetch_jobs += static_cast<unsigned long long>(fills);
++    }
++}
++
+ __global__ void __launch_bounds__(k_threads)
+ collect_kernel(const std::byte* mailbox, const uint32_t* ctl, uint32_t* error, int tokens, int hidden,
+                float* __restrict__ rows, std::size_t stride, long long timeout_ns) {
+@@ -321,6 +371,16 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
+     CUDA_CHECK(cudaGetLastError());
+ }
+ 
++void prefetch(const cache::Table& t, const int32_t* pred_idx, const float* pred_wts, int tokens,
++              int top_k, int max_fills, cudaStream_t stream) {
++    SEPPIA_CHECK(pred_idx != nullptr && pred_wts != nullptr && t.expert_slot != nullptr &&
++                     t.experts <= k_max_experts && t.slots <= k_threads && tokens >= 1 &&
++                     tokens * top_k <= k_threads && max_fills >= 0 && max_fills <= k_max_gpu_fills,
++                 "moe::handoff::prefetch: invalid input");
++    prefetch_kernel<<<1, k_threads, 0, stream>>>(t, pred_idx, pred_wts, tokens * top_k, max_fills);
++    CUDA_CHECK(cudaGetLastError());
++}
++
+ void collect(const Channel& ch, int tokens, float* rows, std::size_t row_stride_elems,
+              cudaStream_t stream) {
+     SEPPIA_CHECK(ch.active() && ch.error != nullptr && rows != nullptr && tokens >= 1 && tokens <= mb::k_max_tokens &&
+diff --git a/src/kernels/moe/handoff.h b/src/kernels/moe/handoff.h
+index fb862b4..1558004 100644
+--- a/src/kernels/moe/handoff.h
++++ b/src/kernels/moe/handoff.h
+@@ -26,6 +26,7 @@ struct Channel {
+     int experts = 0;
+     bool promote = true;
+     int gpu_fills = 0;
++    int prefetch = 0;
+     long long timeout_ns = 2000000000LL;
+ 
+     bool active() const noexcept { return mailbox != nullptr && ctl != nullptr; }
+@@ -37,6 +38,9 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
+              const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
+              const Channel& ch, cudaStream_t stream);
+ 
++void prefetch(const cache::Table& t, const int32_t* pred_idx, const float* pred_wts, int tokens,
++              int top_k, int max_fills, cudaStream_t stream);
++
+ void collect(const Channel& ch, int tokens, float* rows, std::size_t row_stride_elems,
+              cudaStream_t stream);
+ 
+diff --git a/src/models/common/model.h b/src/models/common/model.h
+index 34f77ad..937ddde 100644
+--- a/src/models/common/model.h
++++ b/src/models/common/model.h
+@@ -76,6 +76,7 @@ struct RuntimeConfig {
+     std::optional<std::size_t> moe_host_bytes;
+     std::vector<int> cpu_expert_cores;
+     int cpu_expert_gpu_fills = 0;
++    int cpu_expert_prefetch = 0;
+ };
+ 
+ struct PrefillRequest {
+diff --git a/src/models/qwen4/forward.cpp b/src/models/qwen4/forward.cpp
+index ade0a32..e0165d0 100644
+--- a/src/models/qwen4/forward.cpp
++++ b/src/models/qwen4/forward.cpp
+@@ -1645,6 +1645,30 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
+                 rcall.extra_row_out_bf16 = shared_gate.data;
+             }
+             if (fork_shared) state_->fork_event.record(main_stream);
++            const int moe_layer = cpu_moe ? static_cast<int>(&lw - weights_->layers.data()) : -1;
++            const bool prefetch_next = cpu_moe && state_->cpu_channel.prefetch > 0 &&
++                                       moe_layer + 1 < model_.num_layers &&
++                                       weights_->layers[static_cast<std::size_t>(moe_layer + 1)].moe.cache.active();
++            if (prefetch_next) {
++                const LayerWeights& nlw = weights_->layers[static_cast<std::size_t>(moe_layer + 1)];
++                const cudaStream_t fs = state_->cpu_fill_stream.get();
++                state_->cpu_pf_fork.record(main_stream);
++                state_->cpu_pf_fork.wait(fs);
++                kernels::dense::Router pcall = rcall;
++                pcall.w_bf16 = nlw.moe.router_w;
++                pcall.idx = state_->cpu_pf_idx;
++                pcall.wts = state_->cpu_pf_wts;
++                pcall.workspace = state_->cpu_pf_ws;
++                pcall.extra_row_w_bf16 = nullptr;
++                pcall.extra_row_out_bf16 = nullptr;
++                kernels::dense::router(pcall, cfg_.facts, cfg_.profile.precision.paths, fs);
++                state_->cpu_pf_xread.record(fs);
++                kernels::moe::handoff::prefetch(nlw.moe.cache, state_->cpu_pf_idx, state_->cpu_pf_wts,
++                                                tokens, shape.top_k, state_->cpu_channel.prefetch, fs);
++                kernels::moe::cache::fill(nlw.moe.cache, k_cpu_fill_blocks, fs);
++                state_->cpu_pf_done.record(fs);
++                state_->cpu_fill_pending = true;
++            }
+             kernels::dense::router(rcall, cfg_.facts, cfg_.profile.precision.paths, c.stream);
+             if (state_->route_trace_cap > 0) {
+                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
+@@ -1656,6 +1680,11 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
+             }
+             if (cpu_moe) {
+                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
++                if (state_->cpu_pf_layer == layer) {
++                    state_->cpu_pf_done.wait(c.stream);
++                    state_->cpu_pf_layer = -1;
++                }
++                if (prefetch_next) state_->cpu_pf_layer = layer + 1;
+                 kernels::moe::handoff::publish(cache, layer, top_idx.data, top_wts.data,
+                                                reinterpret_cast<const uint16_t*>(x.data), tokens,
+                                                shape.top_k, slot_idx.data, gpu_wts.data,
+@@ -1708,6 +1737,7 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
+                 if (cpu_moe) {
+                     kernels::moe::handoff::collect(state_->cpu_channel, tokens, moe_acc.data,
+                                                    static_cast<std::size_t>(hidden), c.stream);
++                    if (prefetch_next) state_->cpu_pf_xread.wait(c.stream);
+                 }
+             }
+             if (fork_shared) {
+@@ -1918,6 +1948,7 @@ void Qwen4Runtime::emit_decode_full(nn::Ctx& c, int m, bool deferred_commit, boo
+         state_->cpu_fill_join.record(state_->cpu_fill_stream.get());
+         state_->cpu_fill_join.wait(c.stream);
+         state_->cpu_fill_pending = false;
++        state_->cpu_pf_layer = -1;
+     }
+     if (!c.is_measuring()) {
+         seal_step_all_layers(m, c.stream);
+diff --git a/src/models/qwen4/internal.h b/src/models/qwen4/internal.h
+index 5cc0151..97230ea 100644
+--- a/src/models/qwen4/internal.h
++++ b/src/models/qwen4/internal.h
+@@ -371,6 +371,14 @@ struct State {
+     cuda::Event cpu_fill_join;
+     kernels::moe::handoff::Channel cpu_channel{};
+     bool cpu_fill_pending = false;
++    cuda::DeviceBuffer cpu_pf_buf;
++    int32_t* cpu_pf_idx = nullptr;
++    float* cpu_pf_wts = nullptr;
++    kernels::dense::Workspace cpu_pf_ws{};
++    cuda::Event cpu_pf_fork;
++    cuda::Event cpu_pf_xread;
++    cuda::Event cpu_pf_done;
++    int cpu_pf_layer = -1;
+ 
+     cuda::MappedHost route_trace;
+     uint32_t route_trace_cap = 0;
+diff --git a/src/models/qwen4/qwen4.cpp b/src/models/qwen4/qwen4.cpp
+index c6d2841..373102d 100644
+--- a/src/models/qwen4/qwen4.cpp
++++ b/src/models/qwen4/qwen4.cpp
+@@ -90,15 +90,17 @@ void report_cache(const Weights& w, Stream stream) noexcept {
+         sum.hits += s.hits;
+         sum.misses += s.misses;
+         sum.fill_jobs += s.fill_jobs;
++        sum.prefetch_jobs += s.prefetch_jobs;
+         ++layers;
+     }
+     const unsigned long long loads = sum.hits + sum.misses;
+     if (layers == 0 || loads == 0) return;
+     char msg[192];
+     std::snprintf(msg, sizeof(msg),
+-                  "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, %d layers)",
++                  "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, "
++                  "%llu prefetches, %d layers)",
+                   100.0 * static_cast<double>(sum.hits) / static_cast<double>(loads), sum.hits,
+-                  sum.misses, sum.fill_jobs, layers);
++                  sum.misses, sum.fill_jobs, sum.prefetch_jobs, layers);
+     try {
+         log::info(msg);
+     } catch (...) {
+@@ -383,9 +385,28 @@ void Qwen4Runtime::init_cpu_experts() {
+     state_->cpu_miss_stamp = cuda::DeviceBuffer(
+         kernels::moe::handoff::miss_stamp_bytes(model_.num_layers, model_.experts));
+     state_->cpu_miss_stamp.zero_async(stream_.get());
+-    state_->cpu_fill_stream = cuda::OwnedStream::create(false);
++    state_->cpu_fill_stream = cuda::OwnedStream::create(true);
+     state_->cpu_fill_fork = cuda::Event::create();
+     state_->cpu_fill_join = cuda::Event::create();
++    if (cfg_.cpu_expert_prefetch > 0) {
++        const kernels::dense::WorkspaceBytes rwb = kernels::dense::workspace_bytes(
++            cfg_.facts, cfg_.profile.precision.paths, k_max_decode_m, model_.experts);
++        const std::size_t sel = math::align_up(
++            static_cast<std::size_t>(k_max_decode_m) * nn::moe_shape(model_).top_k * sizeof(int32_t), k_align_bytes);
++        const std::size_t scr = math::align_up(rwb.scratch_bytes, k_align_bytes);
++        state_->cpu_pf_buf = cuda::DeviceBuffer(2 * sel + scr + rwb.counter_bytes);
++        state_->cpu_pf_buf.zero_async(stream_.get());
++        auto* base = static_cast<std::byte*>(state_->cpu_pf_buf.data());
++        state_->cpu_pf_idx = reinterpret_cast<int32_t*>(base);
++        state_->cpu_pf_wts = reinterpret_cast<float*>(base + sel);
++        state_->cpu_pf_ws = kernels::dense::Workspace{
++            rwb.scratch_bytes > 0 ? base + 2 * sel : nullptr, rwb.scratch_bytes,
++            rwb.counter_bytes > 0 ? reinterpret_cast<uint32_t*>(base + 2 * sel + scr) : nullptr,
++            rwb.counter_bytes};
++        state_->cpu_pf_fork = cuda::Event::create();
++        state_->cpu_pf_xread = cuda::Event::create();
++        state_->cpu_pf_done = cuda::Event::create();
++    }
+     cuda::sync_setup(stream_.get());
+     state_->cpu_pool = std::make_unique<kernels::cpu::Pool>(
+         kernels::cpu::PoolShape{model_.hidden, model_.inter_size, model_.experts}, std::move(layers),
+@@ -399,13 +420,15 @@ void Qwen4Runtime::init_cpu_experts() {
+     ch.hidden = model_.hidden;
+     ch.experts = model_.experts;
+     ch.gpu_fills = cfg_.cpu_expert_gpu_fills;
+-    ch.promote = ch.gpu_fills == 0;
++    ch.prefetch = cfg_.cpu_expert_prefetch;
++    ch.promote = ch.gpu_fills == 0 && ch.prefetch == 0;
+     state_->cpu_channel = ch;
+     char msg[192];
+     std::snprintf(msg, sizeof(msg),
+-                  "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills per layer",
++                  "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills and %d "
++                  "prefetches per layer",
+                   state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers,
+-                  ch.gpu_fills);
++                  ch.gpu_fills, ch.prefetch);
+     log::info(msg);
+ }
+ 

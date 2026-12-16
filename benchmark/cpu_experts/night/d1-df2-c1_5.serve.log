@@ -1,0 +1,107 @@
+[02:24:43.785] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[02:24:53.286] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[02:24:53.288] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers, 2 PCIe fills per layer
+[02:24:54.347] [info] dflash2: loaded 5 layers, block=8, ring=2048, format=int8, codebooks=vram(123.1 MiB), draft_ws=2.27 MiB, commit_ws=46.00 MiB, scratch=46.00 MiB, heap=358.8 MiB
+[02:24:54.359] [info] qwen4: kv-grow VMM 16384/311120 tokens mapped (120/1009 MiB)
+  . : = +###   sfumato - seppia v0.7.0  ready in 19.2 s
+   : = +####   model      qwen4 | dense=q5_k expert=q4_k/q5_k | kv seal2
+  . : = +###   gpu        RTX 3070 (sm_86, 7.7 GB) | 311,120 tok
+   : = +####   drafter    DFlash2 + Suffix drafter | parking 6.0 GB
+  . : = +###   listen     http://127.0.0.1:8091
+               license    BUSL-1.1 (free < $1M) | enterprise@scrapegraphai.com
+[02:24:56.311] [info] API key required on /v1/* routes
+[02:24:56.311] [info] sampling defaults (gguf general.sampling): temperature=1.00 top_p=0.95 top_k=20 min_p=0.00 presence_penalty=0.00 frequency_penalty=0.00 repeat_penalty=1.00 repeat_last_n=0
+start id=chatcmpl-c4cf265277b76f7314440ba8adaee759 prompt=42
+chat id=chatcmpl-c4cf265277b76f7314440ba8adaee759 prompt=42 completion=3 finish=stop queued_s=0.000 ttft_s=0.419 tok_s=16.2
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=1) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=42 generated=3 accept=3.00/rnd prefill=0.418s decode=0.124s ttft=0.418s total=0.542s vram=7.06/7.68GiB
+request id=chatcmpl-c4cf265277b76f7314440ba8adaee759 reuse=none reused=0 prefilled=42 generated=3 prefill_s=0.418 decode_s=0.124
+start id=chatcmpl-62b77478503270478dee780a5cb3f8f1 prompt=76
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=103) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=76 generated=512 accept=4.01/rnd prefill=0.397s decode=4.435s ttft=0.397s total=4.832s vram=7.06/7.68GiB
+request id=chatcmpl-62b77478503270478dee780a5cb3f8f1 reuse=none reused=0 prefilled=76 generated=512 prefill_s=0.397 decode_s=4.435
+chat id=chatcmpl-62b77478503270478dee780a5cb3f8f1 prompt=76 completion=512 finish=length queued_s=0.000 ttft_s=0.397 tok_s=115.2
+start id=chatcmpl-b81291cd56186128aca5d296793580b6 prompt=80
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=95) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=80 generated=512 accept=4.42/rnd prefill=0.371s decode=3.997s ttft=0.371s total=4.368s vram=7.06/7.68GiB
+request id=chatcmpl-b81291cd56186128aca5d296793580b6 reuse=none reused=0 prefilled=80 generated=512 prefill_s=0.371 decode_s=3.997
+chat id=chatcmpl-b81291cd56186128aca5d296793580b6 prompt=80 completion=512 finish=length queued_s=0.000 ttft_s=0.371 tok_s=127.8
+start id=chatcmpl-0d5e4819a11c26dd03d65747a043331a prompt=81
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=207) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=81 generated=512 accept=1.47/rnd prefill=0.387s decode=6.669s ttft=0.387s total=7.056s vram=7.06/7.68GiB
+request id=chatcmpl-0d5e4819a11c26dd03d65747a043331a reuse=none reused=0 prefilled=81 generated=512 prefill_s=0.387 decode_s=6.669
+chat id=chatcmpl-0d5e4819a11c26dd03d65747a043331a prompt=81 completion=512 finish=length queued_s=0.000 ttft_s=0.387 tok_s=76.6
+start id=chatcmpl-1808b1e78a8f3a255e3164ce5caf8cf1 prompt=81
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=202) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=81 generated=512 accept=1.53/rnd prefill=0.347s decode=5.934s ttft=0.347s total=6.281s vram=7.06/7.68GiB
+request id=chatcmpl-1808b1e78a8f3a255e3164ce5caf8cf1 reuse=none reused=0 prefilled=81 generated=512 prefill_s=0.347 decode_s=5.934
+chat id=chatcmpl-1808b1e78a8f3a255e3164ce5caf8cf1 prompt=81 completion=512 finish=length queued_s=0.000 ttft_s=0.347 tok_s=86.1
+start id=chatcmpl-3df5a02347e8551108e003bb9069a8a4 prompt=16047
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=6) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=16047 generated=16 accept=1.83/rnd prefill=8.210s decode=0.389s ttft=8.210s total=8.599s vram=7.10/7.68GiB
+request id=chatcmpl-3df5a02347e8551108e003bb9069a8a4 reuse=none reused=0 prefilled=16047 generated=16 prefill_s=8.210 decode_s=0.389
+chat id=chatcmpl-3df5a02347e8551108e003bb9069a8a4 prompt=16047 completion=16 finish=length queued_s=0.000 ttft_s=8.210 tok_s=38.6
+start id=chatcmpl-60f2654d1609e7809b25b47db7707a91 prompt=16048
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=7) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=16048 generated=16 accept=1.29/rnd prefill=8.165s decode=0.284s ttft=8.165s total=8.449s vram=7.10/7.68GiB
+request id=chatcmpl-60f2654d1609e7809b25b47db7707a91 reuse=none reused=0 prefilled=16048 generated=16 prefill_s=8.165 decode_s=0.284
+chat id=chatcmpl-60f2654d1609e7809b25b47db7707a91 prompt=16048 completion=16 finish=length queued_s=0.000 ttft_s=8.165 tok_s=52.7
+start id=chatcmpl-00d05e05b11a6eaf58e047893013e6db prompt=17583
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=37) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=17583 generated=120 accept=2.24/rnd prefill=8.923s decode=1.342s ttft=8.923s total=10.265s vram=7.16/7.68GiB
+request id=chatcmpl-00d05e05b11a6eaf58e047893013e6db reuse=none reused=0 prefilled=17583 generated=120 prefill_s=8.923 decode_s=1.342
+chat id=chatcmpl-00d05e05b11a6eaf58e047893013e6db prompt=17583 completion=120 finish=length queued_s=0.000 ttft_s=8.923 tok_s=88.7
+start id=chatcmpl-aee1fa655104674449f8ae0623eea582 prompt=223
+chat id=chatcmpl-aee1fa655104674449f8ae0623eea582 prompt=223 completion=6 finish=stop queued_s=0.000 ttft_s=0.512 tok_s=26.2
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=223 generated=6 accept=1.33/rnd prefill=0.512s decode=0.191s ttft=0.512s total=0.703s vram=7.16/7.68GiB
+request id=chatcmpl-aee1fa655104674449f8ae0623eea582 reuse=none reused=0 prefilled=223 generated=6 prefill_s=0.512 decode_s=0.191
+start id=chatcmpl-311ecc5436b9ae6b7ba49b571b7cd854 prompt=19234
+chat id=chatcmpl-311ecc5436b9ae6b7ba49b571b7cd854 prompt=19234 completion=101 finish=stop queued_s=0.000 ttft_s=1.025 tok_s=88.8
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=29) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=17578 prefilled=1656 generated=101 accept=2.52/rnd prefill=1.025s decode=1.126s ttft=1.025s total=2.151s vram=7.16/7.68GiB
+request id=chatcmpl-311ecc5436b9ae6b7ba49b571b7cd854 reuse=parked reused=17578 prefilled=1656 generated=101 prefill_s=1.025 decode_s=1.126
+start id=chatcmpl-52ddb0766443ceaf242bd438dc74f7cc prompt=222
+chat id=chatcmpl-52ddb0766443ceaf242bd438dc74f7cc prompt=222 completion=6 finish=stop queued_s=0.000 ttft_s=0.515 tok_s=26.8
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=222 generated=6 accept=1.33/rnd prefill=0.515s decode=0.187s ttft=0.515s total=0.702s vram=7.16/7.68GiB
+request id=chatcmpl-52ddb0766443ceaf242bd438dc74f7cc reuse=none reused=0 prefilled=222 generated=6 prefill_s=0.515 decode_s=0.187
+start id=chatcmpl-d1203d0d9062861cdd1f101dffc81d11 prompt=20866
+chat id=chatcmpl-d1203d0d9062861cdd1f101dffc81d11 prompt=20866 completion=87 finish=stop queued_s=0.000 ttft_s=1.006 tok_s=80.3
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=31) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=19229 prefilled=1637 generated=87 accept=1.81/rnd prefill=1.006s decode=1.071s ttft=1.006s total=2.077s vram=7.16/7.68GiB
+request id=chatcmpl-d1203d0d9062861cdd1f101dffc81d11 reuse=parked reused=19229 prefilled=1637 generated=87 prefill_s=1.006 decode_s=1.071
+start id=chatcmpl-58b67d2570e437d32e0f33b46b04af7a prompt=223
+chat id=chatcmpl-58b67d2570e437d32e0f33b46b04af7a prompt=223 completion=7 finish=stop queued_s=0.000 ttft_s=0.527 tok_s=36.6
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=223 generated=7 accept=1.67/rnd prefill=0.527s decode=0.165s ttft=0.527s total=0.691s vram=7.16/7.68GiB
+request id=chatcmpl-58b67d2570e437d32e0f33b46b04af7a reuse=none reused=0 prefilled=223 generated=7 prefill_s=0.527 decode_s=0.165
+start id=chatcmpl-8bb25362a23893e40f3c6ceb1e7b253b prompt=22484
+chat id=chatcmpl-8bb25362a23893e40f3c6ceb1e7b253b prompt=22484 completion=88 finish=stop queued_s=0.000 ttft_s=1.022 tok_s=92.6
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=26) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=20861 prefilled=1623 generated=88 accept=2.38/rnd prefill=1.022s decode=0.940s ttft=1.022s total=1.962s vram=7.16/7.68GiB
+request id=chatcmpl-8bb25362a23893e40f3c6ceb1e7b253b reuse=parked reused=20861 prefilled=1623 generated=88 prefill_s=1.022 decode_s=0.940
+start id=chatcmpl-3574ab529b68f3bdbe0d3038a83dbb19 prompt=224
+chat id=chatcmpl-3574ab529b68f3bdbe0d3038a83dbb19 prompt=224 completion=6 finish=stop queued_s=0.000 ttft_s=0.516 tok_s=28.2
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=224 generated=6 accept=1.33/rnd prefill=0.516s decode=0.177s ttft=0.516s total=0.693s vram=7.16/7.68GiB
+request id=chatcmpl-3574ab529b68f3bdbe0d3038a83dbb19 reuse=none reused=0 prefilled=224 generated=6 prefill_s=0.516 decode_s=0.177
+start id=chatcmpl-4eeba149c6cbf99f279c98f8eeaea8e2 prompt=24103
+chat id=chatcmpl-4eeba149c6cbf99f279c98f8eeaea8e2 prompt=24103 completion=73 finish=stop queued_s=0.000 ttft_s=1.007 tok_s=88.4
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=26) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=22479 prefilled=1624 generated=73 accept=1.81/rnd prefill=1.007s decode=0.814s ttft=1.007s total=1.821s vram=7.16/7.68GiB
+request id=chatcmpl-4eeba149c6cbf99f279c98f8eeaea8e2 reuse=parked reused=22479 prefilled=1624 generated=73 prefill_s=1.007 decode_s=0.814
+start id=chatcmpl-c701cd50b53e21ac6041bd0c59655d4c prompt=224
+chat id=chatcmpl-c701cd50b53e21ac6041bd0c59655d4c prompt=224 completion=6 finish=stop queued_s=0.000 ttft_s=0.523 tok_s=25.7
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=224 generated=6 accept=1.33/rnd prefill=0.523s decode=0.195s ttft=0.523s total=0.718s vram=7.16/7.68GiB
+request id=chatcmpl-c701cd50b53e21ac6041bd0c59655d4c reuse=none reused=0 prefilled=224 generated=6 prefill_s=0.523 decode_s=0.195
+start id=chatcmpl-5ad15c48e19a904c06813a550989d8c9 prompt=25706
+chat id=chatcmpl-5ad15c48e19a904c06813a550989d8c9 prompt=25706 completion=100 finish=stop queued_s=0.000 ttft_s=0.997 tok_s=102.4
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=29) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=24098 prefilled=1608 generated=100 accept=2.45/rnd prefill=0.997s decode=0.967s ttft=0.997s total=1.964s vram=7.20/7.68GiB
+request id=chatcmpl-5ad15c48e19a904c06813a550989d8c9 reuse=parked reused=24098 prefilled=1608 generated=100 prefill_s=0.997 decode_s=0.967
+start id=chatcmpl-a67af7f0c746c1352ce594f5350acb88 prompt=220
+chat id=chatcmpl-a67af7f0c746c1352ce594f5350acb88 prompt=220 completion=6 finish=stop queued_s=0.000 ttft_s=0.525 tok_s=26.8
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=220 generated=6 accept=1.33/rnd prefill=0.525s decode=0.187s ttft=0.525s total=0.711s vram=7.16/7.68GiB
+request id=chatcmpl-a67af7f0c746c1352ce594f5350acb88 reuse=none reused=0 prefilled=220 generated=6 prefill_s=0.525 decode_s=0.187
+start id=chatcmpl-50d950b789a77ba1f7d339b0fc7092d9 prompt=27337
+chat id=chatcmpl-50d950b789a77ba1f7d339b0fc7092d9 prompt=27337 completion=90 finish=stop queued_s=0.000 ttft_s=1.028 tok_s=104.0
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=23) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=25701 prefilled=1636 generated=90 accept=2.87/rnd prefill=1.028s decode=0.856s ttft=1.028s total=1.885s vram=7.20/7.68GiB
+request id=chatcmpl-50d950b789a77ba1f7d339b0fc7092d9 reuse=parked reused=25701 prefilled=1636 generated=90 prefill_s=1.028 decode_s=0.856
+start id=chatcmpl-1677fc7f01b597bc452207de1b9db9aa prompt=219
+chat id=chatcmpl-1677fc7f01b597bc452207de1b9db9aa prompt=219 completion=6 finish=stop queued_s=0.000 ttft_s=0.513 tok_s=26.1
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=219 generated=6 accept=1.33/rnd prefill=0.513s decode=0.192s ttft=0.513s total=0.705s vram=7.16/7.68GiB
+request id=chatcmpl-1677fc7f01b597bc452207de1b9db9aa reuse=none reused=0 prefilled=219 generated=6 prefill_s=0.513 decode_s=0.192
+start id=chatcmpl-ba95e2dedab6ea56298d8b2de18b0ef2 prompt=28958
+chat id=chatcmpl-ba95e2dedab6ea56298d8b2de18b0ef2 prompt=28958 completion=82 finish=stop queued_s=0.000 ttft_s=1.009 tok_s=78.3
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=27) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=parked reused=27332 prefilled=1626 generated=82 accept=2.04/rnd prefill=1.009s decode=1.035s ttft=1.009s total=2.044s vram=7.20/7.68GiB
+request id=chatcmpl-ba95e2dedab6ea56298d8b2de18b0ef2 reuse=parked reused=27332 prefilled=1626 generated=82 prefill_s=1.009 decode_s=1.035
+start id=chatcmpl-909ea0498e496bb6a4756e4ab6d8c1a2 prompt=223
+chat id=chatcmpl-909ea0498e496bb6a4756e4ab6d8c1a2 prompt=223 completion=9 finish=stop queued_s=0.000 ttft_s=0.516 tok_s=44.5
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=3) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=223 generated=9 accept=2.33/rnd prefill=0.516s decode=0.180s ttft=0.516s total=0.697s vram=7.16/7.68GiB
+request id=chatcmpl-909ea0498e496bb6a4756e4ab6d8c1a2 reuse=none reused=0 prefilled=223 generated=9 prefill_s=0.516 decode_s=0.180
+[02:26:07.647] [info] qwen4: moe-cache hit rate 68.0% (1777404 hits, 837282 misses, 64708 CPU-path PCIe fills, 40 layers)
+[02:26:07.647] [info] qwen4: CPU experts served 34408 layer requests, 283695 expert jobs (8.25 per request), pool busy 644.5 us per request, 0 rejected, GPU error flags 0x0

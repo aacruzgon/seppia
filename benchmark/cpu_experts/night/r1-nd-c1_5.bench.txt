@@ -1,0 +1,9 @@
+== seppiacpu-r1-nd-c1_5  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 82.75, "completion_tokens": 512, "ttft_s": 0.378, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 86.68, "completion_tokens": 512, "ttft_s": 0.351, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 91.14, "completion_tokens": 512, "ttft_s": 0.371, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 97.43, "completion_tokens": 512, "ttft_s": 0.322, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2019.9, "prompt_tokens": 16049, "ttft_s": 7.946}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2020.4, "prompt_tokens": 16049, "ttft_s": 7.944}
+  agent: {"test": "agent", "turns": 8, "total_s": 29.7, "first_turn_ttft_s": 8.667, "later_turns_mean_ttft_s": 0.99, "ttfts": [8.667, 0.988, 0.979, 1.005, 0.984, 0.991, 1.011, 0.997], "final_prompt_tokens": 29029, "mean_decode_tps": 89.0}
+== done in 71.2 s

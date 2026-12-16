@@ -1,0 +1,168 @@
+-- start smoke-mtp-c15 22:56:04 | load 1.24 1.81 2.38 | CI 0 | free RAM 59 GB | flags: --drafter mtp --kv-host-budget 6gb --cpu-experts 1-5
+   ready
+[22:56:12.106] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[22:56:21.569] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+# Fibonacci Function in Python
+
+Here are a few approaches to compute the n-th Fibonacci number:
+
+## Iterative Approach (Recommended)
+
+```python
+def fibonacci(n):
+    """Return the n-th Fibonacci number (0-indexed).
+    
+    Args:
+        n: The index of the Fibonacci number to compute.
+        
+    Returns:
+        The n-th Fibonacci number.
+        
+    Raises:
+        ValueError: If n is negative.
+    """
+    if n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if n <= 1:
+        return n
+    
+    a, b = 0, 1
+    for _ in range(2, n + 1):
+        a, b
+{'prompt_tokens': 35, 'completion_tokens': 160, 'total_tokens': 195, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+The sky appears blue because molecules in Earth's atmosphere scatter shorter wavelengths of sunlight—particularly blue and violet—more effectively than longer wavelengths like red and orange, a phenomenon known as Rayleigh scattering. Our eyes are more sensitive to blue than violet, which is why we perceive the sky as blue rather than violet.
+{'prompt_tokens': 34, 'completion_tokens': 63, 'total_tokens': 97, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+[22:56:21.569] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=63) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=35 generated=160 accept=1.52/rnd prefill=0.498s decode=2.890s ttft=0.498s total=3.388s vram=7.26/7.68GiB
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=30) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=34 generated=63 accept=1.07/rnd prefill=0.243s decode=1.144s ttft=0.243s total=1.387s vram=7.26/7.68GiB
+[22:56:29.801] [info] qwen4: moe-cache hit rate 46.7% (54831 hits, 62468 misses, 40 layers)
+[22:56:29.801] [info] qwen4: CPU experts served 3712 layer requests, 41156 expert jobs (11.09 per request), pool busy 844.3 us per request, 0 rejected, GPU error flags 0x0
+-- start smoke-df2-c15 22:56:31 | load 3.06 2.21 2.49 | CI 0 | free RAM 59 GB | flags: --drafter dflash2 --drafter-path /home/acruzgon/models/Qwen4-35B-A3B-DFlash2-radixark --kv-host-budget 6gb --cpu-experts 1-5
+   ready
+[22:56:39.192] [info] qwen4: moe-cache 48/256 slots x 40 layers (3.77 GiB VRAM), 20.31 GiB pinned host
+[22:56:51.146] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+# Fibonacci Function in Python
+
+Here are a few approaches to compute the n-th Fibonacci number:
+
+## Approach 1: Iterative (Recommended)
+
+```python
+def fibonacci(n):
+    """Return the n-th Fibonacci number (0-indexed).
+    
+    Args:
+        n: The index of the Fibonacci sequence (n >= 0)
+    
+    Returns:
+        The n-th Fibonacci number
+    
+    Raises:
+        ValueError: If n is negative
+    """
+    if n < 0:
+        raise ValueError("n must be a non-negative integer")
+    if n <= 1:
+        return n
+    
+    a, b = 0, 1
+    for _ in range(2, n + 1):
+{'prompt_tokens': 35, 'completion_tokens': 160, 'total_tokens': 195, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+The sky appears blue because molecules in Earth's atmosphere scatter shorter wavelengths of sunlight—particularly blue light—more effectively than longer wavelengths like red, a phenomenon known as Rayleigh scattering. This scattered blue light reaches our eyes from all directions, giving the sky its characteristic blue color during clear daytime conditions.
+{'prompt_tokens': 34, 'completion_tokens': 60, 'total_tokens': 94, 'prompt_tokens_details': {'cached_tokens': 0}, 'completion_tokens_details': {'reasoning_tokens': 0}}
+[22:56:51.146] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=29) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=35 generated=160 accept=4.69/rnd prefill=0.572s decode=3.481s ttft=0.572s total=4.053s vram=7.06/7.68GiB
+[seppia:perf] decode_graph=ON spec_graph=ON(replays=22) l2_hints=ON prefill_gemm_pin=OFF(heuristic cuBLASLt) sliding_l2_split=N/A moe_mma=ON kv_format=seal2 reuse=none reused=0 prefilled=34 generated=60 accept=1.77/rnd prefill=0.246s decode=2.230s ttft=0.246s total=2.476s vram=7.06/7.68GiB
+[22:57:02.788] [info] qwen4: moe-cache hit rate 34.1% (46618 hits, 90201 misses, 40 layers)
+[22:57:02.788] [info] qwen4: CPU experts served 2040 layer requests, 42553 expert jobs (20.86 per request), pool busy 2546.4 us per request, 0 rejected, GPU error flags 0x0
+-- start nd-base 22:57:05 | load 7.76 3.41 2.88 | CI 0 | free RAM 57 GB | flags: --drafter none --kv-host-budget 6gb
+   ready
+[22:57:06.128] [info] qwen4: moe-host 4/40 layers zero-copy in pinned host RAM
+[22:57:14.850] [info] qwen4: moe-cache 64/256 slots x 36 layers (4.46 GiB VRAM), 20.31 GiB pinned host
+== seppiacpu-nd-base  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 65.22, "completion_tokens": 512, "ttft_s": 0.579, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 66.88, "completion_tokens": 512, "ttft_s": 0.558, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 69.63, "completion_tokens": 512, "ttft_s": 0.576, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 70.09, "completion_tokens": 512, "ttft_s": 0.532, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 1222.8, "prompt_tokens": 16048, "ttft_s": 13.123}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 1226.5, "prompt_tokens": 16047, "ttft_s": 13.083}
+  agent: {"test": "agent", "turns": 8, "total_s": 45.9, "first_turn_ttft_s": 14.364, "later_turns_mean_ttft_s": 1.61, "ttfts": [14.364, 1.616, 1.597, 1.63, 1.606, 1.606, 1.618, 1.596], "final_prompt_tokens": 29076, "mean_decode_tps": 67.5}
+== done in 105.7 s
+[22:59:14.760] [info] qwen4: moe-cache hit rate 69.3% (834733 hits, 369998 misses, 36 layers)
+-- start nd-c1_5 22:59:16 | load 2.93 3.24 2.91 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-5
+   ready
+[22:59:24.051] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[22:59:33.541] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+== seppiacpu-nd-c1_5  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 85.92, "completion_tokens": 512, "ttft_s": 0.379, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 88.65, "completion_tokens": 512, "ttft_s": 0.353, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 88.72, "completion_tokens": 512, "ttft_s": 0.37, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 95.77, "completion_tokens": 512, "ttft_s": 0.328, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2015.5, "prompt_tokens": 16049, "ttft_s": 7.963}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2025.7, "prompt_tokens": 16048, "ttft_s": 7.922}
+  agent: {"test": "agent", "turns": 8, "total_s": 29.8, "first_turn_ttft_s": 8.649, "later_turns_mean_ttft_s": 0.99, "ttfts": [8.649, 0.986, 0.98, 1.002, 0.983, 0.995, 1.008, 0.99], "final_prompt_tokens": 29031, "mean_decode_tps": 88.1}
+== done in 71.1 s
+[23:00:48.168] [info] qwen4: moe-cache hit rate 64.5% (852810 hits, 470012 misses, 40 layers)
+[23:00:48.168] [info] qwen4: CPU experts served 80965 layer requests, 183108 expert jobs (2.26 per request), pool busy 168.5 us per request, 0 rejected, GPU error flags 0x0
+-- start nd-c1_6 23:00:49 | load 3.82 3.43 3.01 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-6
+   ready
+[23:00:56.924] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:01:06.359] [info] qwen4: CPU experts on 6 cores (6 pinned), 40 MoE layers
+== seppiacpu-nd-c1_6  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 85.62, "completion_tokens": 512, "ttft_s": 0.38, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 85.43, "completion_tokens": 512, "ttft_s": 0.354, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 89.65, "completion_tokens": 512, "ttft_s": 0.371, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 94.28, "completion_tokens": 512, "ttft_s": 0.325, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2011.0, "prompt_tokens": 16048, "ttft_s": 7.98}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2021.9, "prompt_tokens": 16047, "ttft_s": 7.937}
+  agent: {"test": "agent", "turns": 8, "total_s": 28.5, "first_turn_ttft_s": 8.664, "later_turns_mean_ttft_s": 0.99, "ttfts": [8.664, 0.989, 0.978, 0.997, 0.981, 0.984, 1.0, 0.987], "final_prompt_tokens": 28957, "mean_decode_tps": 89.5}
+== done in 70.0 s
+[23:02:20.458] [info] qwen4: moe-cache hit rate 63.7% (822649 hits, 469541 misses, 40 layers)
+[23:02:20.458] [info] qwen4: CPU experts served 79191 layer requests, 182459 expert jobs (2.30 per request), pool busy 167.5 us per request, 0 rejected, GPU error flags 0x0
+-- start nd-c1_7 23:02:21 | load 4.99 3.95 3.24 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-7
+   ready
+[23:02:28.984] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:02:38.438] [info] qwen4: CPU experts on 7 cores (7 pinned), 40 MoE layers
+== seppiacpu-nd-c1_7  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 84.44, "completion_tokens": 512, "ttft_s": 0.374, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 85.24, "completion_tokens": 512, "ttft_s": 0.353, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 91.43, "completion_tokens": 512, "ttft_s": 0.367, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 97.08, "completion_tokens": 512, "ttft_s": 0.329, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2014.5, "prompt_tokens": 16049, "ttft_s": 7.967}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2022.1, "prompt_tokens": 16047, "ttft_s": 7.936}
+  agent: {"test": "agent", "turns": 8, "total_s": 30.5, "first_turn_ttft_s": 8.667, "later_turns_mean_ttft_s": 1.0, "ttfts": [8.667, 0.995, 0.978, 1.007, 0.986, 0.995, 1.014, 0.991], "final_prompt_tokens": 29082, "mean_decode_tps": 87.7}
+== done in 72.0 s
+[23:03:53.627] [info] qwen4: moe-cache hit rate 64.4% (865539 hits, 478201 misses, 40 layers)
+[23:03:53.627] [info] qwen4: CPU experts served 83812 layer requests, 190625 expert jobs (2.27 per request), pool busy 165.7 us per request, 0 rejected, GPU error flags 0x0
+-- start nd-c1_5_9_13 23:03:55 | load 4.74 4.16 3.38 | CI 0 | free RAM 59 GB | flags: --drafter none --kv-host-budget 6gb --cpu-experts 1-5,9-13
+   ready
+[23:04:01.930] [info] qwen4: moe-cache 57/256 slots x 40 layers (4.55 GiB VRAM), 20.31 GiB pinned host
+[23:04:11.421] [info] qwen4: CPU experts on 10 cores (10 pinned), 40 MoE layers
+== seppiacpu-nd-c1_5_9_13  (http://127.0.0.1:8091)
+  decode: {"test": "decode", "kind": "code", "run": 0, "decode_tps": 85.04, "completion_tokens": 512, "ttft_s": 0.377, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "code", "run": 1, "decode_tps": 86.69, "completion_tokens": 512, "ttft_s": 0.346, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 0, "decode_tps": 91.78, "completion_tokens": 512, "ttft_s": 0.361, "reasoning_chars": 0}
+  decode: {"test": "decode", "kind": "prose", "run": 1, "decode_tps": 96.76, "completion_tokens": 512, "ttft_s": 0.321, "reasoning_chars": 0}
+  prefill: {"test": "prefill", "size": "16k", "run": 0, "prefill_tps": 2015.0, "prompt_tokens": 16048, "ttft_s": 7.964}
+  prefill: {"test": "prefill", "size": "16k", "run": 1, "prefill_tps": 2021.0, "prompt_tokens": 16046, "ttft_s": 7.94}
+  agent: {"test": "agent", "turns": 8, "total_s": 30.0, "first_turn_ttft_s": 8.655, "later_turns_mean_ttft_s": 0.99, "ttfts": [8.655, 0.994, 0.978, 1.005, 0.98, 0.994, 1.008, 0.993], "final_prompt_tokens": 29032, "mean_decode_tps": 87.3}
+== done in 71.3 s
+[23:05:26.166] [info] qwen4: moe-cache hit rate 64.4% (851531 hits, 471266 misses, 40 layers)
+[23:05:26.166] [info] qwen4: CPU experts served 81197 layer requests, 184322 expert jobs (2.27 per request), pool busy 168.0 us per request, 0 rejected, GPU error flags 0x0
+-- ppl ppl-base 23:05:27 flags: 
+rc=0
+[2026-12-15 23:05:34.493] [info] qwen4: moe-cache 64/256 slots x 36 layers (4.46 GiB VRAM), 20.31 GiB pinned host
+[2026-12-15 23:05:43.994] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[2026-12-15 23:12:45.510] [info] qwen4: moe-cache hit rate 84.5% (5910601 hits, 1084587 misses, 36 layers)
+domain                     docs     tokens     mean_nll          ppl
+prose                         1      24000     0.678200     1.970327
+OVERALL                       1      24000     0.678200     1.970327  (421.51s, 56.9 tok/s, mode=decode, win=4096, stride=2048)
+-- ppl ppl-c1_5 23:12:46 flags: --cpu-experts 1-5
+rc=0
+[2026-12-15 23:13:01.537] [info] qwen4: CPU experts on 5 cores (5 pinned), 40 MoE layers
+[2026-12-15 23:18:24.672] [info] qwen4: moe-cache hit rate 80.9% (6288902 hits, 1483693 misses, 40 layers)
+[2026-12-15 23:18:24.672] [info] qwen4: CPU experts served 641399 layer requests, 1413089 expert jobs (2.20 per request), pool busy 160.7 us per request, 0 rejected, GPU error flags 0x0
+domain                     docs     tokens     mean_nll          ppl
+prose                         1      24000     0.679814     1.973510
+OVERALL                       1      24000     0.679814     1.973510  (323.13s, 74.3 tok/s, mode=decode, win=4096, stride=2048)
+queue1 done 23:18:26
