@@ -18,6 +18,7 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -241,12 +242,17 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     state_->route_trace_path = env::str("SEPPIA_ROUTE_TRACE");
     if (!state_->route_trace_path.empty()) {
         constexpr uint32_t k_trace_tokens = 200000;
-        state_->route_trace_cap = k_trace_tokens;
-        state_->route_trace = cuda::MappedHost(static_cast<std::size_t>(k_trace_tokens) *
-                                               static_cast<std::size_t>(model_.num_layers) *
-                                               static_cast<std::size_t>(model_.top_k));
-        state_->route_trace_counter = cuda::DeviceBuffer(64);
-        state_->route_trace_counter.zero_async(stream_.get());
+        auto mapped = cuda::try_map(k_route_trace_header_bytes +
+                                    static_cast<std::size_t>(k_trace_tokens) *
+                                        static_cast<std::size_t>(model_.num_layers) *
+                                        static_cast<std::size_t>(model_.top_k));
+        if (mapped.has_value()) {
+            std::memset(mapped->data(), 0, k_route_trace_header_bytes);
+            state_->route_trace = std::move(*mapped);
+            state_->route_trace_cap = k_trace_tokens;
+        } else {
+            perf::state().note("route_trace_off", "SEPPIA_ROUTE_TRACE: not enough host RAM to pin");
+        }
     }
     state_->aux_stream = cuda::OwnedStream::create(false);
     state_->fork_event = cuda::Event::create();
@@ -312,8 +318,9 @@ Qwen4Runtime::~Qwen4Runtime() noexcept {
 }
 
 void Qwen4Runtime::report_cpu_experts() const noexcept {
-    uint32_t ctl[kernels::moe::handoff::k_ctl_words] = {};
-    if (cudaMemcpy(ctl, state_->cpu_ctl.data(), sizeof(ctl), cudaMemcpyDeviceToHost) != cudaSuccess) return;
+    const auto* err = reinterpret_cast<uint32_t*>(static_cast<std::byte*>(state_->cpu_mailbox.data()) +
+                                                  state_->cpu_pool->layout().total_bytes);
+    const uint32_t error = std::atomic_ref(*const_cast<uint32_t*>(err)).load(std::memory_order_acquire);
     const kernels::cpu::PoolStats st = state_->cpu_pool->stats();
     char msg[256];
     std::snprintf(msg, sizeof(msg),
@@ -322,9 +329,9 @@ void Qwen4Runtime::report_cpu_experts() const noexcept {
                   static_cast<unsigned long long>(st.requests), static_cast<unsigned long long>(st.jobs),
                   st.requests ? static_cast<double>(st.jobs) / static_cast<double>(st.requests) : 0.0,
                   st.requests ? static_cast<double>(st.busy_ns) / 1e3 / static_cast<double>(st.requests) : 0.0,
-                  static_cast<unsigned long long>(st.rejected), ctl[2]);
+                  static_cast<unsigned long long>(st.rejected), error);
     log::info(msg);
-    if (ctl[2] != 0u) perf::state().note("moe_cpu_error", msg);
+    if (error != 0u) perf::state().note("moe_cpu_error", msg);
 }
 
 void Qwen4Runtime::init_cpu_experts() {
@@ -363,7 +370,12 @@ void Qwen4Runtime::init_cpu_experts() {
                                                 ex.w13_layout, ex.w2_layout};
     }
     const kernels::cpu::MailboxLayout layout = kernels::cpu::mailbox_layout(model_.hidden);
-    state_->cpu_mailbox = cuda::MappedHost(layout.total_bytes);
+    auto mailbox = cuda::try_map(layout.total_bytes + kernels::cpu::k_line_bytes);
+    if (!mailbox.has_value()) {
+        ps.note("moe_cpu_off", "not enough host RAM to pin the CPU expert mailbox");
+        return;
+    }
+    state_->cpu_mailbox = std::move(*mailbox);
     state_->cpu_ctl = cuda::DeviceBuffer(64);
     state_->cpu_ctl.zero_async(stream_.get());
     state_->cpu_miss_stamp = cuda::DeviceBuffer(
@@ -380,6 +392,8 @@ void Qwen4Runtime::init_cpu_experts() {
     ch.mailbox = static_cast<std::byte*>(state_->cpu_mailbox.device_ptr());
     ch.ctl = static_cast<uint32_t*>(state_->cpu_ctl.data());
     ch.miss_stamp = static_cast<uint32_t*>(state_->cpu_miss_stamp.data());
+    ch.error = reinterpret_cast<uint32_t*>(static_cast<std::byte*>(state_->cpu_mailbox.device_ptr()) +
+                                           layout.total_bytes);
     ch.hidden = model_.hidden;
     ch.experts = model_.experts;
     state_->cpu_channel = ch;
@@ -390,18 +404,16 @@ void Qwen4Runtime::init_cpu_experts() {
 }
 
 void Qwen4Runtime::dump_route_trace() const noexcept {
-    uint32_t tokens = 0;
-    if (cudaMemcpy(&tokens, state_->route_trace_counter.data(), sizeof(tokens),
-                   cudaMemcpyDeviceToHost) != cudaSuccess) {
-        return;
-    }
-    tokens = std::min(tokens, state_->route_trace_cap);
+    auto* base = static_cast<uint32_t*>(state_->route_trace.data());
+    const uint32_t tokens =
+        std::min(std::atomic_ref(*base).load(std::memory_order_acquire), state_->route_trace_cap);
     std::FILE* f = os::open_file_write(state_->route_trace_path);
     if (f == nullptr) return;
     const uint32_t hdr[4] = {0x52545253u, static_cast<uint32_t>(model_.num_layers),
                              static_cast<uint32_t>(model_.top_k), tokens};
     std::fwrite(hdr, sizeof(hdr), 1, f);
-    std::fwrite(state_->route_trace.data(), static_cast<std::size_t>(tokens) *
+    std::fwrite(static_cast<const std::byte*>(state_->route_trace.data()) + k_route_trace_header_bytes,
+                static_cast<std::size_t>(tokens) *
                                                 static_cast<std::size_t>(model_.num_layers) *
                                                 static_cast<std::size_t>(model_.top_k),
                 1, f);

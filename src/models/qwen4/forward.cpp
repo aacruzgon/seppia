@@ -1645,10 +1645,11 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
             kernels::dense::router(rcall, cfg_.facts, cfg_.profile.precision.paths, c.stream);
             if (state_->route_trace_cap > 0) {
                 const auto layer = static_cast<int>(&lw - weights_->layers.data());
+                auto* trace = static_cast<uint8_t*>(state_->route_trace.device_ptr());
                 kernels_q4::route_trace(top_idx.data, tokens, shape.top_k, layer, model_.num_layers,
-                                        static_cast<uint8_t*>(state_->route_trace.device_ptr()),
-                                        static_cast<uint32_t*>(state_->route_trace_counter.data()),
-                                        state_->route_trace_cap, c.stream);
+                                        trace + k_route_trace_header_bytes,
+                                        reinterpret_cast<uint32_t*>(trace), state_->route_trace_cap,
+                                        c.stream);
             }
             if (cpu_moe) {
                 const auto layer = static_cast<int>(&lw - weights_->layers.data());

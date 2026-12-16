@@ -19,6 +19,7 @@ struct Channel {
     std::byte* mailbox = nullptr;
     uint32_t* ctl = nullptr;
     uint32_t* miss_stamp = nullptr;
+    uint32_t* error = nullptr;
     int hidden = 0;
     int experts = 0;
     bool promote = true;

@@ -373,7 +373,6 @@ struct State {
     bool cpu_fill_pending = false;
 
     cuda::MappedHost route_trace;
-    cuda::DeviceBuffer route_trace_counter;
     uint32_t route_trace_cap = 0;
     std::string route_trace_path;
 

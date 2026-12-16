@@ -205,8 +205,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
 }
 
 __global__ void __launch_bounds__(k_threads)
-collect_kernel(const std::byte* mailbox, uint32_t* ctl, int tokens, int hidden, float* __restrict__ rows,
-               std::size_t stride, long long timeout_ns) {
+collect_kernel(const std::byte* mailbox, const uint32_t* ctl, uint32_t* error, int tokens, int hidden,
+               float* __restrict__ rows, std::size_t stride, long long timeout_ns) {
     __shared__ int ok;
     const int tid = static_cast<int>(threadIdx.x);
     if (ctl[1] == 0u) return;
@@ -220,7 +220,7 @@ collect_kernel(const std::byte* mailbox, uint32_t* ctl, int tokens, int hidden, 
         while (ld_relaxed_sys(done) != want) {
             if (static_cast<long long>(global_ns() - t0) > timeout_ns) {
                 state = 0;
-                ctl[2] |= k_error_timeout;
+                st_release_sys(error, k_error_timeout);
                 break;
             }
         }
@@ -229,7 +229,7 @@ collect_kernel(const std::byte* mailbox, uint32_t* ctl, int tokens, int hidden, 
             const auto* status = reinterpret_cast<const uint32_t*>(&resp->status);
             if (ld_relaxed_sys(status) != static_cast<uint32_t>(mb::Status::ok)) {
                 state = 0;
-                ctl[2] |= k_error_status;
+                st_release_sys(error, k_error_status);
             }
         }
         ok = state;
@@ -275,10 +275,10 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
 
 void collect(const Channel& ch, int tokens, float* rows, std::size_t row_stride_elems,
              cudaStream_t stream) {
-    SEPPIA_CHECK(ch.active() && rows != nullptr && tokens >= 1 && tokens <= mb::k_max_tokens &&
+    SEPPIA_CHECK(ch.active() && ch.error != nullptr && rows != nullptr && tokens >= 1 && tokens <= mb::k_max_tokens &&
                      row_stride_elems % 4 == 0,
                  "moe::handoff::collect: invalid input");
-    collect_kernel<<<1, k_threads, 0, stream>>>(ch.mailbox, ch.ctl, tokens, ch.hidden, rows,
+    collect_kernel<<<1, k_threads, 0, stream>>>(ch.mailbox, ch.ctl, ch.error, tokens, ch.hidden, rows,
                                                 row_stride_elems, ch.timeout_ns);
     CUDA_CHECK(cudaGetLastError());
 }
