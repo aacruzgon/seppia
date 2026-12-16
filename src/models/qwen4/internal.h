@@ -456,6 +456,9 @@ struct State {
     std::size_t route_trace_widths_off = 0;
     std::string route_trace_path;
     std::vector<int32_t> route_trace_rounds;
+    cuda::MappedHost state_trace;
+    uint32_t state_trace_cap = 0;
+    std::string state_trace_path;
     nn::ExpertStream expert_stream;
     cuda::DeviceBuffer xs_dev_lists;
     std::vector<int32_t> xs_host_lists;
@@ -523,6 +526,8 @@ class Qwen4Runtime final : public ModelRuntime {
     void dump_route_trace() const noexcept;
     void note_trace_round(int mode, int rows, int accepted, int32_t next_tok, int round_pos,
                           std::span<const int32_t> tokens);
+    void dump_state_trace() const noexcept;
+    void trace_state(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> x, int layer, int slot) const;
     void init_cpu_experts();
     void report_cpu_experts() const noexcept;
 
