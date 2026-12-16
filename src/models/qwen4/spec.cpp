@@ -92,6 +92,18 @@ void Qwen4Runtime::run_greedy_step1() {
     sampler.argmax(c, {logits, 1, model_.vocab_size}, state_->dev_argmax, model_.vocab_size, hws);
 }
 
+const float* Qwen4Runtime::step_logits(std::span<const int32_t> tokens, int position) {
+    sync_pending_draft_prompt();
+    if (position < static_cast<int>(state_->token_history.size())) {
+        state_->token_history.resize(static_cast<std::size_t>(position));
+    }
+    set_inputs(tokens, position);
+    const float* logits = run_step(static_cast<int>(tokens.size()));
+    state_->token_history.insert(state_->token_history.end(), tokens.begin(), tokens.end());
+    state_->cur_pos = position + static_cast<int>(tokens.size());
+    return logits;
+}
+
 const float* Qwen4Runtime::decode_logits(int32_t token, int position) {
     sync_pending_draft_prompt();
     if (position < static_cast<int>(state_->token_history.size())) {

@@ -464,6 +464,7 @@ class Qwen4Runtime final : public ModelRuntime {
     bool has_drafter() const noexcept override { return drafter_ != nullptr; }
     bool has_native_mtp() const noexcept override;
     std::optional<float> spec_step_cost_hint() const noexcept override;
+    const float* step_logits(std::span<const int32_t> tokens, int position) override;
     bool has_width(int m) const noexcept override { return m >= 1 && m <= k_max_decode_m; }
     std::span<const int> verify_widths() const noexcept override { return verify_widths_; }
 
