@@ -706,7 +706,7 @@ nn::Tensor<__nv_bfloat16> Qwen4Runtime::run_hc_mix(nn::Ctx& c, const HcWeights& 
             spec.q8_out_slot = lo_q8_slot;
             kernels::dense::gemv_silu_q8(xn.data, tokens, hc_dim, down_w, spec, q8_xn,
                                          want_lo_q8 ? nullptr : lo.data,
-                                         tail_rows > 0 ? inject_out : nullptr, cfg_.facts,
+                                         tail_rows > 0 ? inject_out : nullptr, hc_facts_,
                                          cfg_.profile.precision.paths, c.stream);
         }
     } else {
@@ -756,7 +756,7 @@ nn::Tensor<__nv_bfloat16> Qwen4Runtime::run_hc_mix(nn::Ctx& c, const HcWeights& 
                 spec.tap_col_offset = static_cast<std::size_t>(tap_slot) * hidden;
             }
             kernels::dense::gemv_gated_mix(lo.data, xn.data, tokens, hc_lowrank, hc.up, spec,
-                                           lo_q8, mixed.data, cfg_.facts,
+                                           lo_q8, mixed.data, hc_facts_,
                                            cfg_.profile.precision.paths, c.stream);
         }
         x_q8_ready = emit_x_q8;

@@ -285,6 +285,8 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
 
     vram_mark("context+streams");
     decode_split_layer_ = env::integer_or("SEPPIA_DECODE_GRAPH_SPLIT", 0);
+    hc_facts_ = cfg_.facts;
+    hc_facts_.sms *= std::max(1, env::integer_or("SEPPIA_HC_SMS_MULT", 1));
     weights_ = load_weights(cfg_, model_, stream_.get());
     vram_mark("load_weights rest");
     init_cpu_experts();

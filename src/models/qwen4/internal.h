@@ -769,6 +769,7 @@ class Qwen4Runtime final : public ModelRuntime {
     model::GraphCache<GraphKey, std::monostate, 64> graphs_;
     model::GraphCache<GraphKey, SplitTail, 32> split_graphs_;
     int decode_split_layer_ = 0;
+    gpu::Facts hc_facts_{};
     model::GraphCache<WideGraphKey, WideGraphPayload, 32> wide_graphs_;
     model::GraphCache<WideCommitGraphKey, std::monostate, 16> wide_commit_graphs_;
     std::vector<int> verify_widths_;
