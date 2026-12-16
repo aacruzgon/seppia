@@ -226,6 +226,8 @@ std::size_t ram_available_bytes() noexcept;
 SwapInfo swap_info() noexcept;
 std::string cpu_name();
 CpuTicks cpu_ticks() noexcept;
+bool cpu_has_avx2_fma() noexcept;
+bool pin_thread(int cpu) noexcept;
 
 bool is_tty(int fd) noexcept;
 bool is_tty_stdout() noexcept;

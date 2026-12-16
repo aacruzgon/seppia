@@ -206,6 +206,20 @@ seppia_static_library(seppia_weights
 )
 seppia_link(seppia_weights PUBLIC seppia_core_host)
 
+seppia_static_library(seppia_kernels_cpu
+  src/kernels/cpu/pool.cpp
+  src/kernels/cpu/quant.cpp
+  src/kernels/cpu/quant_avx2.cpp
+)
+seppia_link(seppia_kernels_cpu PUBLIC seppia_core_host)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+  if(MSVC)
+    set_source_files_properties(src/kernels/cpu/quant_avx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+  else()
+    set_source_files_properties(src/kernels/cpu/quant_avx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c")
+  endif()
+endif()
+
 seppia_static_library(seppia_gpu_host
   src/gpu/profile.cpp
 )
@@ -615,6 +629,7 @@ if(SEPPIA_BUILD_TESTS)
   seppia_add_test(cpu core_layout_pack tests/cpu/core_layout_pack.cpp seppia_core_host)
   seppia_add_test(cpu core_os_memory tests/cpu/core_os_memory.cpp seppia_core_host)
   seppia_add_test(cpu weights_policy tests/cpu/weights_policy.cpp seppia_weights)
+  seppia_add_test(cpu kernels_cpu_moe tests/cpu/kernels_cpu_moe.cpp seppia_kernels_cpu)
   seppia_add_test(cpu gpu_profile tests/cpu/gpu_profile.cpp seppia_gpu_host)
   seppia_add_test(cpu kv_math tests/cpu/kv_math.cpp seppia_gpu_host)
   seppia_add_test(cpu tier_host tests/cpu/tier_host.cpp seppia_tier_host)

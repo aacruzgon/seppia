@@ -29,7 +29,12 @@
 #endif
 #else
 #include <dlfcn.h>
+#include <pthread.h>
+#include <sched.h>
 #include <unistd.h>
+#if defined(__x86_64__)
+#include <cpuid.h>
+#endif
 #ifdef __APPLE__
 #include <sys/sysctl.h>
 #endif
@@ -153,6 +158,54 @@ std::string cpu_name() {
     return {};
 #else
     return {};
+#endif
+}
+
+bool cpu_has_avx2_fma() noexcept {
+#if defined(_WIN32) && (defined(_M_X64) || defined(_M_AMD64))
+    int r1[4]{};
+    int r7[4]{};
+    __cpuid(r1, 0);
+    if (r1[0] < 7) return false;
+    __cpuid(r1, 1);
+    __cpuidex(r7, 7, 0);
+    const auto ecx = static_cast<unsigned int>(r1[2]);
+    const auto ebx7 = static_cast<unsigned int>(r7[1]);
+    const bool os_avx = (ecx & (1u << 27)) != 0 && (_xgetbv(0) & 0x6ULL) == 0x6ULL;
+#elif defined(__x86_64__)
+    unsigned int eax = 0, ebx = 0, ecx = 0, edx = 0;
+    if (__get_cpuid_max(0, nullptr) < 7) return false;
+    __cpuid(1, eax, ebx, ecx, edx);
+    unsigned int ebx7 = 0, ecx7 = 0, edx7 = 0, eax7 = 0;
+    __cpuid_count(7, 0, eax7, ebx7, ecx7, edx7);
+    unsigned int xcr0_lo = 0, xcr0_hi = 0;
+    if ((ecx & (1u << 27)) != 0) __asm__ volatile("xgetbv" : "=a"(xcr0_lo), "=d"(xcr0_hi) : "c"(0));
+    const bool os_avx = (ecx & (1u << 27)) != 0 && (xcr0_lo & 0x6u) == 0x6u;
+#else
+    return false;
+#endif
+#if (defined(_WIN32) && (defined(_M_X64) || defined(_M_AMD64))) || defined(__x86_64__)
+    const bool avx = (ecx & (1u << 28)) != 0;
+    const bool fma = (ecx & (1u << 12)) != 0;
+    const bool f16c = (ecx & (1u << 29)) != 0;
+    const bool avx2 = (ebx7 & (1u << 5)) != 0;
+    return os_avx && avx && fma && f16c && avx2;
+#endif
+}
+
+bool pin_thread(int cpu) noexcept {
+    if (cpu < 0) return false;
+#if defined(_WIN32)
+    if (cpu >= 64) return false;
+    return SetThreadAffinityMask(GetCurrentThread(), DWORD_PTR{1} << cpu) != 0;
+#elif defined(__linux__)
+    if (cpu >= CPU_SETSIZE) return false;
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    CPU_SET(cpu, &set);
+    return pthread_setaffinity_np(pthread_self(), sizeof(set), &set) == 0;
+#else
+    return false;
 #endif
 }
 
