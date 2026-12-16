@@ -21,6 +21,7 @@ struct PublishSmem {
     int32_t any_slot[mb::k_max_tokens];
     int warp_count[k_threads / 32];
     int cpu_entries;
+    int cpu_experts;
 };
 
 __device__ __forceinline__ void st_release_sys(uint32_t* p, uint32_t v) {
@@ -125,6 +126,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     if (tid < tokens) sh.any_slot[tid] = 0;
     if (tid == 0) {
         sh.cpu_entries = 0;
+        sh.cpu_experts = 0;
         promote_expert = k_max_experts;
     }
     __syncthreads();
@@ -138,15 +140,16 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
             sh.any_slot[tok] = slot;
             t.slot_stamp[slot] = clock;
         } else {
-            atomicOr(&sh.mask[e], 1u << tok);
+            if (atomicOr(&sh.mask[e], 1u << tok) == 0u) atomicAdd(&sh.cpu_experts, 1);
             atomicAdd(&sh.cpu_entries, 1);
             sh.wts[e][tok] = top_wts[tid];
         }
     }
     __syncthreads();
     const int live = static_cast<int>(t.ctl[3]);
+    const int max_pulls = min(gpu_fills, sh.cpu_experts - 1);
     int pulls = 0;
-    for (; pulls < gpu_fills; ++pulls) {
+    for (; pulls < max_pulls; ++pulls) {
         unsigned long long ck = ~0ull;
         if (tid < t.experts && sh.mask[tid] != 0u && pull_slot[tid] < 0) {
             ck = (static_cast<unsigned long long>(32 - __popc(sh.mask[tid])) << 32) | static_cast<unsigned>(tid);

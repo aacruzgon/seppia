@@ -52,6 +52,8 @@ Shared by `serve`, `bench`, `ppl`, `validate`, and `warmup`. Flags marked *(adva
 | `--prefill-chunk N` *(advanced)* | `SEPPIA_PREFILL_CHUNK` | Profile default (`2048` / `3072` / `4096`) | Prompt tokens processed per prefill chunk (`> 0`) |
 | `--vram-budget SIZE\|auto` | `SEPPIA_VRAM_BUDGET` | `auto` | Hard VRAM cap (`0 < SIZE <= 1024gb`, unit suffix required, e.g. `8gb`, `12gb`, `16gb`, `12288mb`), or `auto`/`off`/`none`/`0` for all free VRAM minus 512 MiB margin. Budgets `< 20 GiB` automatically default to `--embed-host on` and `kv=seal2` unless explicitly overridden. Excess MoE experts spill to pinned host RAM via the on-device LRU cache |
 | `--moe-host-mb MiB\|SIZE\|auto\|off` *(advanced)* | `SEPPIA_MOE_HOST_MB` | `auto` | MoE expert bytes kept in pinned host RAM (`auto` fits `--vram-budget`, `off`/`none` disables, bare integer is MiB, or specify a unit like `6gb`) |
+| `--cpu-experts off\|CPUS` *(advanced)* | `SEPPIA_CPU_EXPERTS` | `off` | Compute MoE experts that miss VRAM on these pinned CPU cores (e.g. `1-5`, `1-5,9-13`) instead of over PCIe; every MoE layer gets VRAM slots. Decode only |
+| `--cpu-expert-fills N` *(advanced)* | `SEPPIA_CPU_EXPERT_FILLS` | `0` | With `--cpu-experts`: copy up to N missed experts per layer to VRAM over PCIe while the CPU computes the rest (at least one stays on the CPU); helps drafting verify windows (0-4) |
 | `--embed-host [auto\|on\|off]`, `--no-embed-host` | `SEPPIA_EMBED_HOST` | Profile default | Keep BF16 embedding table in pinned host RAM (bare `--embed-host` sets `on`; `--no-embed-host` aliases `--embed-host off`) |
 | `--ple-path PATH` *(advanced)* | `SEPPIA_PLE_PATH` | Auto-discovered | External Qwen4 Per-Layer Embedding (PLE) n-gram table checkpoint path |
 | `--ple-io {auto,direct,mmap,ram}` *(advanced)* | `SEPPIA_PLE_IO` | `auto` | Qwen4 PLE n-gram table I/O mode (`auto` prefers pinned UVA RAM -> `mmap` -> `direct`; `direct` forces batched async `O_DIRECT` SSD streaming; `mmap` uses OS page cache; `ram` pins in host RAM via UVA) |
@@ -341,6 +343,8 @@ All CLI flags take precedence over environment variables. Engine environment var
 | `SEPPIA_PLE_CACHE` | `--ple-cache` | `auto` | Bounded host-RAM cache for `io=direct` PLE SSD streaming (`auto`, `off`/`none`/`0`, bare MiB integer, or size with unit) |
 | `SEPPIA_VRAM_BUDGET` | `--vram-budget` | `auto` | VRAM cap (`auto`/`off`/`none`/`0` or size with unit in `(0, 1024gb]`, e.g. `12gb`) |
 | `SEPPIA_MOE_HOST_MB` | `--moe-host-mb` | `auto` | MoE expert bytes in pinned host RAM (`auto`, `off`/`none`, bare MiB integer, or size with unit) |
+| `SEPPIA_CPU_EXPERTS` | `--cpu-experts` | `off` | CPU cores for MoE experts that miss VRAM |
+| `SEPPIA_CPU_EXPERT_FILLS` | `--cpu-expert-fills` | `0` | Missed experts per layer copied over PCIe beside the CPU path |
 | `SEPPIA_LAYER_POLICY` | `--layer-policy` | — | Per-layer dense weight policy override (`target:format[,...]`) |
 | `SEPPIA_QUANT_OVERRIDE_DIR` | `--quant-override-dir` | — | Directory containing GPTQ INT4 Safetensors overrides |
 | `SEPPIA_ABLATE` | `--ablate` | — | Ablation Safetensors file path |
