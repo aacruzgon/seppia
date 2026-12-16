@@ -4,6 +4,7 @@
 #include "kernels/cpu/mailbox.h"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace seppia::kernels::cpu {
 
@@ -17,7 +18,11 @@ void dot(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const
 
 inline constexpr int k_tile_rows = 16;
 inline constexpr std::size_t k_tile_q4k_bytes = 2304;
+inline constexpr std::size_t k_tile_iq4xs_bytes = 2176;
+inline constexpr int8_t k_iq4nl_values[16] = {-127, -104, -83, -65, -49, -35, -22, -10,
+                                              1,    13,   25,  38,  53,  69,  89,  113};
 bool supports_tiled(ExpertFormat fmt) noexcept;
+std::size_t tile_bytes(ExpertFormat fmt) noexcept;
 bool supports_tiled_cols(int cols) noexcept;
 void dot_tile(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
               int tokens, float* out) noexcept;
@@ -30,10 +35,10 @@ void dot_scalar(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K
 void quantize_avx2(const float* x, int n, BlockQ8K* out) noexcept;
 void dot_avx2(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const* act,
               int tokens, float* out) noexcept;
-void dot_tile_scalar(const std::byte* strip, int cols, const BlockQ8K* const* act, int tokens,
-                     float* out) noexcept;
-void dot_tile_avx2(const std::byte* strip, int cols, const BlockQ8K* const* act, int tokens,
-                   float* out) noexcept;
+void dot_tile_scalar(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
+                     int tokens, float* out) noexcept;
+void dot_tile_avx2(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
+                   int tokens, float* out) noexcept;
 
 }  // namespace detail
 

@@ -150,7 +150,131 @@ void dot_q6k(const std::byte* row, int blocks, const BlockQ8K* const* act, float
     for (int t = 0; t < NT; ++t) out[t] = hsum_ps(acc[t]);
 }
 
+inline __m256i iq4nl_lut() noexcept {
+    return _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(k_iq4nl_values)));
+}
+
+inline __m128i iq4xs_scales16(const std::byte* hdr) noexcept {
+    uint16_t sh = 0;
+    uint32_t sl = 0;
+    std::memcpy(&sh, hdr + 2, 2);
+    std::memcpy(&sl, hdr + 4, 4);
+    alignas(16) int16_t ls[8];
+    for (int ib = 0; ib < 8; ++ib) {
+        ls[ib] = static_cast<int16_t>((((sl >> (4 * ib)) & 0xFu) | (((sh >> (2 * ib)) & 3u) << 4)) - 32);
+    }
+    return _mm_load_si128(reinterpret_cast<const __m128i*>(ls));
+}
+
+inline __m256i dot_i8_pairs(__m256i w, __m256i a) noexcept {
+    return _mm256_maddubs_epi16(_mm256_sign_epi8(w, w), _mm256_sign_epi8(a, w));
+}
+
+template <int NT>
+void dot_iq4xs(const std::byte* row, int blocks, const BlockQ8K* const* act, float* out) noexcept {
+    const __m128i m4 = _mm_set1_epi8(0x0F);
+    const __m256i lut = iq4nl_lut();
+    __m256 acc[NT];
+    for (int t = 0; t < NT; ++t) acc[t] = _mm256_setzero_ps();
+    for (int i = 0; i < blocks; ++i) {
+        const std::byte* xb = row + static_cast<std::size_t>(i) * 136;
+        alignas(16) int16_t ls[8];
+        _mm_store_si128(reinterpret_cast<__m128i*>(ls), iq4xs_scales16(xb));
+        __m256i s[NT];
+        for (int t = 0; t < NT; ++t) s[t] = _mm256_setzero_si256();
+        for (int ib = 0; ib < 8; ++ib) {
+            const __m128i q = _mm_loadu_si128(reinterpret_cast<const __m128i*>(xb + 8 + 16 * ib));
+            const __m256i nib = _mm256_set_m128i(_mm_and_si128(_mm_srli_epi16(q, 4), m4), _mm_and_si128(q, m4));
+            const __m256i w = _mm256_shuffle_epi8(lut, nib);
+            const __m256i scale = _mm256_set1_epi16(ls[ib]);
+            for (int t = 0; t < NT; ++t) {
+                const __m256i p = dot_i8_pairs(w, load256(act[t][i].qs + 32 * ib));
+                s[t] = _mm256_add_epi32(s[t], _mm256_madd_epi16(p, scale));
+            }
+        }
+        const float dx = half(xb);
+        for (int t = 0; t < NT; ++t) {
+            acc[t] = _mm256_fmadd_ps(_mm256_set1_ps(dx * act[t][i].d), _mm256_cvtepi32_ps(s[t]), acc[t]);
+        }
+    }
+    for (int t = 0; t < NT; ++t) out[t] = hsum_ps(acc[t]);
+}
+
 constexpr int k_max_tile_blocks = 16;
+
+template <int NT>
+void fill_lane_act(const BlockQ8K* const* act, int blocks,
+                   int8_t (&lane_act)[NT][k_max_tile_blocks][4][2][32]) noexcept {
+    for (int t = 0; t < NT; ++t) {
+        for (int i = 0; i < blocks; ++i) {
+            for (int g = 0; g < 4; ++g) {
+                const __m256i x0 = load256(act[t][i].qs + 64 * g);
+                const __m256i x1 = load256(act[t][i].qs + 64 * g + 32);
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][0]),
+                                   _mm256_permute2x128_si256(x0, x1, 0x20));
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][1]),
+                                   _mm256_permute2x128_si256(x0, x1, 0x31));
+            }
+        }
+    }
+}
+
+template <int NT>
+void dot_tile_iq4xs(const std::byte* strip, int blocks, const BlockQ8K* const* act, float* out) noexcept {
+    const __m256i m4 = _mm256_set1_epi8(0x0F);
+    const __m256i order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+    const __m256i lut = iq4nl_lut();
+    alignas(32) int8_t lane_act[NT][k_max_tile_blocks][4][2][32];
+    fill_lane_act<NT>(act, blocks, lane_act);
+    __m256 acc[k_tile_rows][NT];
+    for (int r = 0; r < k_tile_rows; ++r) {
+        for (int t = 0; t < NT; ++t) acc[r][t] = _mm256_setzero_ps();
+    }
+    for (int i = 0; i < blocks; ++i) {
+        const std::byte* tile = strip + static_cast<std::size_t>(i) * k_tile_iq4xs_bytes;
+        for (int p = 0; p < k_tile_rows / 2; ++p) {
+            __m256i scales[2];
+            float dx[2];
+            for (int r = 0; r < 2; ++r) {
+                const std::byte* hdr = tile + 2048 + 8 * (p + 8 * r);
+                scales[r] = _mm256_broadcastsi128_si256(iq4xs_scales16(hdr));
+                dx[r] = half(hdr);
+            }
+            __m256i s[2][NT];
+            for (int r = 0; r < 2; ++r) {
+                for (int t = 0; t < NT; ++t) s[r][t] = _mm256_setzero_si256();
+            }
+            for (int g = 0; g < 4; ++g) {
+                const std::byte* q = tile + 512 * g + 64 * p;
+                const __m256i a = _mm256_permutevar8x32_epi32(load256(q), order);
+                const __m256i b = _mm256_permutevar8x32_epi32(load256(q + 32), order);
+                const __m256i rows[2] = {_mm256_unpacklo_epi64(a, b), _mm256_unpackhi_epi64(a, b)};
+                const __m256i pick = load256(k_q6_scale_pick[g]);
+                for (int r = 0; r < 2; ++r) {
+                    const __m256i lo = _mm256_shuffle_epi8(lut, _mm256_and_si256(rows[r], m4));
+                    const __m256i hi = _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(rows[r], 4), m4));
+                    const __m256i scale = _mm256_shuffle_epi8(scales[r], pick);
+                    for (int t = 0; t < NT; ++t) {
+                        const __m256i plo = dot_i8_pairs(lo, load256(lane_act[t][i][g][0]));
+                        const __m256i phi = dot_i8_pairs(hi, load256(lane_act[t][i][g][1]));
+                        s[r][t] = _mm256_add_epi32(s[r][t], _mm256_add_epi32(_mm256_madd_epi16(plo, scale),
+                                                                             _mm256_madd_epi16(phi, scale)));
+                    }
+                }
+            }
+            for (int r = 0; r < 2; ++r) {
+                const int row = p + 8 * r;
+                for (int t = 0; t < NT; ++t) {
+                    acc[row][t] = _mm256_fmadd_ps(_mm256_set1_ps(dx[r] * act[t][i].d),
+                                                  _mm256_cvtepi32_ps(s[r][t]), acc[row][t]);
+                }
+            }
+        }
+    }
+    for (int r = 0; r < k_tile_rows; ++r) {
+        for (int t = 0; t < NT; ++t) out[r * NT + t] = hsum_ps(acc[r][t]);
+    }
+}
 
 template <int NT>
 void dot_tile_q4k(const std::byte* strip, int blocks, const BlockQ8K* const* act, float* out) noexcept {
@@ -239,6 +363,7 @@ void dot_pass(ExpertFormat fmt, const std::byte* row, int blocks, const BlockQ8K
         case ExpertFormat::q4_k: dot_q45k<false, NT>(row, blocks, act, out); return;
         case ExpertFormat::q5_k: dot_q45k<true, NT>(row, blocks, act, out); return;
         case ExpertFormat::q6_k: dot_q6k<NT>(row, blocks, act, out); return;
+        case ExpertFormat::iq4_xs: dot_iq4xs<NT>(row, blocks, act, out); return;
         default: return;
     }
 }
@@ -258,17 +383,18 @@ void dot_avx2(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* 
     }
 }
 
-void dot_tile_avx2(const std::byte* strip, int cols, const BlockQ8K* const* act, int tokens,
-                   float* out) noexcept {
+void dot_tile_avx2(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
+                   int tokens, float* out) noexcept {
     constexpr int k_tile_pass_tokens = 2;
+    const bool iq4 = fmt == ExpertFormat::iq4_xs;
     const int blocks = cols / k_block_elems;
     float part[k_tile_rows * k_tile_pass_tokens];
     for (int t0 = 0; t0 < tokens; t0 += k_tile_pass_tokens) {
         const int nt = tokens - t0 < k_tile_pass_tokens ? tokens - t0 : k_tile_pass_tokens;
         if (nt == 1) {
-            dot_tile_q4k<1>(strip, blocks, act + t0, part);
+            iq4 ? dot_tile_iq4xs<1>(strip, blocks, act + t0, part) : dot_tile_q4k<1>(strip, blocks, act + t0, part);
         } else {
-            dot_tile_q4k<2>(strip, blocks, act + t0, part);
+            iq4 ? dot_tile_iq4xs<2>(strip, blocks, act + t0, part) : dot_tile_q4k<2>(strip, blocks, act + t0, part);
         }
         for (int r = 0; r < k_tile_rows; ++r) {
             for (int t = 0; t < nt; ++t) out[r * tokens + t0 + t] = part[r * nt + t];
@@ -325,9 +451,9 @@ void dot_avx2(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* 
 
 void quantize_avx2(const float* x, int n, BlockQ8K* out) noexcept { quantize_scalar(x, n, out); }
 
-void dot_tile_avx2(const std::byte* strip, int cols, const BlockQ8K* const* act, int tokens,
-                   float* out) noexcept {
-    dot_tile_scalar(strip, cols, act, tokens, out);
+void dot_tile_avx2(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
+                   int tokens, float* out) noexcept {
+    dot_tile_scalar(fmt, strip, cols, act, tokens, out);
 }
 
 }  // namespace seppia::kernels::cpu::detail

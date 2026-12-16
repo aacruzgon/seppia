@@ -45,6 +45,8 @@ void fill_rows(ExpertFormat fmt, std::byte* p, std::size_t blocks, std::mt19937_
         const uint16_t m = f32_to_f16(scale(rng));
         if (fmt == ExpertFormat::q6_k) {
             std::memcpy(xb + 208, &d, 2);
+        } else if (fmt == ExpertFormat::iq4_xs) {
+            std::memcpy(xb, &d, 2);
         } else {
             std::memcpy(xb, &d, 2);
             std::memcpy(xb + 2, &m, 2);
@@ -70,6 +72,15 @@ double oracle_weight(ExpertFormat fmt, const std::byte* row, int col) {
         const int hi = (xb[128 + 32 * n + l] >> (2 * quarter)) & 3;
         const auto sc = static_cast<int8_t>(xb[192 + 8 * n + l / 16 + 2 * quarter]);
         return f16(208) * sc * ((lo | (hi << 4)) - 32);
+    }
+    if (fmt == ExpertFormat::iq4_xs) {
+        const int ib = e / 32;
+        const int j = e % 32;
+        uint16_t sh = 0;
+        std::memcpy(&sh, xb + 2, 2);
+        const int ls = ((xb[4 + ib / 2] >> (4 * (ib & 1))) & 0xF) | (((sh >> (2 * ib)) & 3) << 4);
+        const uint8_t q = xb[8 + 16 * ib + (j & 15)];
+        return f16(0) * (ls - 32) * kernels::cpu::k_iq4nl_values[j < 16 ? (q & 0xF) : (q >> 4)];
     }
     const int sub = e / 32;
     const int l = e % 32;
@@ -147,7 +158,7 @@ void test_dot() {
     std::mt19937_64 rng(5);
     std::normal_distribution<float> nd(0.0f, 1.0f);
     const int cols = 2048;
-    for (ExpertFormat fmt : {ExpertFormat::q4_k, ExpertFormat::q5_k, ExpertFormat::q6_k}) {
+    for (ExpertFormat fmt : {ExpertFormat::q4_k, ExpertFormat::q5_k, ExpertFormat::q6_k, ExpertFormat::iq4_xs}) {
         SEPPIA_TEST_CHECK(kernels::cpu::supports(fmt));
         std::vector<std::byte> row(kernels::cpu::row_bytes(fmt, cols));
         fill_rows(fmt, row.data(), static_cast<std::size_t>(cols / k_block_elems), rng);
@@ -183,42 +194,49 @@ void test_dot() {
     }
 }
 
-void tile_q4k(const std::byte* rows, std::byte* tiled, int n_rows, int cols) {
+template <ExpertFormat k_fmt>
+void tile_rows(const std::byte* rows, std::byte* tiled, int n_rows, int cols) {
+    using Tile = kernels::MoeS8tcTile<k_fmt>;
     const int n_sb = cols / k_block_elems;
-    const std::size_t rb = kernels::cpu::row_bytes(ExpertFormat::q4_k, cols);
+    const std::size_t rb = kernels::cpu::row_bytes(k_fmt, cols);
+    const std::size_t bb = kernels::moe_s8tc_block_bytes(k_fmt);
     for (int strip = 0; strip < n_rows / 16; ++strip) {
         for (int sb = 0; sb < n_sb; ++sb) {
-            auto* tile = reinterpret_cast<kernels::MoeS8tcTileQ4_K*>(
-                tiled + (static_cast<std::size_t>(strip) * n_sb + sb) * sizeof(kernels::MoeS8tcTileQ4_K));
+            auto* tile = reinterpret_cast<Tile*>(tiled + (static_cast<std::size_t>(strip) * n_sb + sb) * sizeof(Tile));
             for (int lane = 0; lane < 32; ++lane) {
                 const int gid = lane >> 2;
                 const int gth = lane & 3;
-                const auto* b0 = reinterpret_cast<const uint8_t*>(rows + static_cast<std::size_t>(strip * 16 + gid) * rb + sb * 144);
-                const auto* b1 = reinterpret_cast<const uint8_t*>(rows + static_cast<std::size_t>(strip * 16 + gid + 8) * rb + sb * 144);
+                const auto* b0 = reinterpret_cast<const uint8_t*>(rows + static_cast<std::size_t>(strip * 16 + gid) * rb + sb * bb);
+                const auto* b1 = reinterpret_cast<const uint8_t*>(rows + static_cast<std::size_t>(strip * 16 + gid + 8) * rb + sb * bb);
                 for (int g = 0; g < 4; ++g) {
-                    const kernels::S8tcU32x2 q0 = kernels::s8tc_pack_ql<ExpertFormat::q4_k>(b0, b1, 2 * g, gth);
-                    const kernels::S8tcU32x2 q1 = kernels::s8tc_pack_ql<ExpertFormat::q4_k>(b0, b1, 2 * g + 1, gth);
+                    const kernels::S8tcU32x2 q0 = kernels::s8tc_pack_ql<k_fmt>(b0, b1, 2 * g, gth);
+                    const kernels::S8tcU32x2 q1 = kernels::s8tc_pack_ql<k_fmt>(b0, b1, 2 * g + 1, gth);
                     tile->ql[g][lane] = kernels::S8tcU32x4{q0.x, q0.y, q1.x, q1.y};
                 }
             }
             for (int r = 0; r < 16; ++r) {
-                const auto* bh = reinterpret_cast<const uint8_t*>(rows + static_cast<std::size_t>(strip * 16 + r) * rb + sb * 144);
-                tile->hdr[r] = kernels::s8tc_pack_hdr<ExpertFormat::q4_k>(bh);
+                const auto* bh = reinterpret_cast<const uint8_t*>(rows + static_cast<std::size_t>(strip * 16 + r) * rb + sb * bb);
+                tile->hdr[r] = kernels::s8tc_pack_hdr<k_fmt>(bh);
             }
         }
     }
 }
 
-void test_tiled() {
+void tile_q4k(const std::byte* rows, std::byte* tiled, int n_rows, int cols) {
+    tile_rows<ExpertFormat::q4_k>(rows, tiled, n_rows, cols);
+}
+
+template <ExpertFormat k_fmt>
+void test_tiled_fmt() {
     std::mt19937_64 rng(9);
     std::normal_distribution<float> nd(0.0f, 1.0f);
     const int cols = 2048;
     const int n_rows = 32;
-    const std::size_t rb = kernels::cpu::row_bytes(ExpertFormat::q4_k, cols);
+    const std::size_t rb = kernels::cpu::row_bytes(k_fmt, cols);
     std::vector<std::byte> rows(rb * n_rows);
-    fill_rows(ExpertFormat::q4_k, rows.data(), rows.size() / 144, rng);
+    fill_rows(k_fmt, rows.data(), rows.size() / block_bytes(k_fmt), rng);
     std::vector<std::byte> tiled(rows.size());
-    tile_q4k(rows.data(), tiled.data(), n_rows, cols);
+    tile_rows<k_fmt>(rows.data(), tiled.data(), n_rows, cols);
     std::vector<BlockQ8K> act(static_cast<std::size_t>(5 * cols / k_block_elems));
     std::vector<const BlockQ8K*> ptr(5);
     for (int t = 0; t < 5; ++t) {
@@ -227,17 +245,18 @@ void test_tiled() {
         ptr[static_cast<std::size_t>(t)] = act.data() + static_cast<std::size_t>(t) * (cols / k_block_elems);
         kernels::cpu::quantize(x.data(), cols, act.data() + static_cast<std::size_t>(t) * (cols / k_block_elems));
     }
-    SEPPIA_TEST_CHECK(kernels::cpu::supports_tiled(ExpertFormat::q4_k));
+    SEPPIA_TEST_CHECK(kernels::cpu::supports_tiled(k_fmt));
+    SEPPIA_TEST_EQ(kernels::cpu::tile_bytes(k_fmt), sizeof(kernels::MoeS8tcTile<k_fmt>));
     for (int tokens = 1; tokens <= 5; ++tokens) {
         for (int strip = 0; strip < n_rows / 16; ++strip) {
             float fast[16 * 5];
             float slow[16 * 5];
             const std::byte* sp = tiled.data() + static_cast<std::size_t>(strip) * 16 * rb;
-            kernels::cpu::dot_tile(ExpertFormat::q4_k, sp, cols, ptr.data(), tokens, fast);
-            kernels::cpu::detail::dot_tile_scalar(sp, cols, ptr.data(), tokens, slow);
+            kernels::cpu::dot_tile(k_fmt, sp, cols, ptr.data(), tokens, fast);
+            kernels::cpu::detail::dot_tile_scalar(k_fmt, sp, cols, ptr.data(), tokens, slow);
             for (int r = 0; r < 16; ++r) {
                 float ref[8];
-                kernels::cpu::detail::dot_scalar(ExpertFormat::q4_k, rows.data() + static_cast<std::size_t>(strip * 16 + r) * rb,
+                kernels::cpu::detail::dot_scalar(k_fmt, rows.data() + static_cast<std::size_t>(strip * 16 + r) * rb,
                                                  cols, ptr.data(), tokens, ref);
                 for (int t = 0; t < tokens; ++t) {
                     const double tol = 1e-5 * (std::fabs(ref[t]) + 1.0);
@@ -247,6 +266,11 @@ void test_tiled() {
             }
         }
     }
+}
+
+void test_tiled() {
+    test_tiled_fmt<ExpertFormat::q4_k>();
+    test_tiled_fmt<ExpertFormat::iq4_xs>();
 }
 
 struct Model {

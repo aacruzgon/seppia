@@ -14,6 +14,7 @@ namespace {
 constexpr int k_q4k_bytes = 144;
 constexpr int k_q5k_bytes = 176;
 constexpr int k_q6k_bytes = 210;
+constexpr int k_iq4xs_bytes = 136;
 
 uint16_t load_u16(const std::byte* p) noexcept {
     uint16_t v = 0;
@@ -62,6 +63,22 @@ float dot_block_q45k(const std::byte* xb, bool has_high, const BlockQ8K& y) noex
     return d * static_cast<float>(body) - dmin * static_cast<float>(mins);
 }
 
+float dot_block_iq4xs(const std::byte* xb, const BlockQ8K& y) noexcept {
+    const auto* b = reinterpret_cast<const uint8_t*>(xb);
+    const uint16_t sh = load_u16(xb + 2);
+    int32_t sum = 0;
+    for (int ib = 0; ib < 8; ++ib) {
+        const int ls = ((b[4 + ib / 2] >> (4 * (ib & 1))) & 0xF) | (((sh >> (2 * ib)) & 3) << 4);
+        int32_t s = 0;
+        for (int j = 0; j < 16; ++j) {
+            const uint8_t q = b[8 + 16 * ib + j];
+            s += k_iq4nl_values[q & 0xF] * y.qs[32 * ib + j] + k_iq4nl_values[q >> 4] * y.qs[32 * ib + 16 + j];
+        }
+        sum += (ls - 32) * s;
+    }
+    return f16_to_f32(load_u16(xb)) * y.d * static_cast<float>(sum);
+}
+
 float dot_block_q6k(const std::byte* xb, const BlockQ8K& y) noexcept {
     const auto* ql = reinterpret_cast<const uint8_t*>(xb);
     const auto* qh = reinterpret_cast<const uint8_t*>(xb + 128);
@@ -87,7 +104,8 @@ float dot_block_q6k(const std::byte* xb, const BlockQ8K& y) noexcept {
 }  // namespace
 
 bool supports(ExpertFormat fmt) noexcept {
-    return fmt == ExpertFormat::q4_k || fmt == ExpertFormat::q5_k || fmt == ExpertFormat::q6_k;
+    return fmt == ExpertFormat::q4_k || fmt == ExpertFormat::q5_k || fmt == ExpertFormat::q6_k ||
+           fmt == ExpertFormat::iq4_xs;
 }
 
 std::size_t row_bytes(ExpertFormat fmt, int cols) noexcept {
@@ -96,6 +114,7 @@ std::size_t row_bytes(ExpertFormat fmt, int cols) noexcept {
         case ExpertFormat::q4_k: return blocks * k_q4k_bytes;
         case ExpertFormat::q5_k: return blocks * k_q5k_bytes;
         case ExpertFormat::q6_k: return blocks * k_q6k_bytes;
+        case ExpertFormat::iq4_xs: return blocks * k_iq4xs_bytes;
         default: return 0;
     }
 }
@@ -122,7 +141,13 @@ void dot(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const
     }
 }
 
-bool supports_tiled(ExpertFormat fmt) noexcept { return fmt == ExpertFormat::q4_k; }
+bool supports_tiled(ExpertFormat fmt) noexcept {
+    return fmt == ExpertFormat::q4_k || fmt == ExpertFormat::iq4_xs;
+}
+
+std::size_t tile_bytes(ExpertFormat fmt) noexcept {
+    return fmt == ExpertFormat::iq4_xs ? k_tile_iq4xs_bytes : k_tile_q4k_bytes;
+}
 
 bool supports_tiled_cols(int cols) noexcept { return cols > 0 && cols % k_block_elems == 0 && cols <= 16 * k_block_elems; }
 
@@ -130,24 +155,39 @@ void dot_tile(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K
               int tokens, float* out) noexcept {
     if (!supports_tiled(fmt)) return;
     if (has_avx2()) {
-        detail::dot_tile_avx2(strip, cols, act, tokens, out);
+        detail::dot_tile_avx2(fmt, strip, cols, act, tokens, out);
     } else {
-        detail::dot_tile_scalar(strip, cols, act, tokens, out);
+        detail::dot_tile_scalar(fmt, strip, cols, act, tokens, out);
     }
 }
 
 namespace detail {
 
-void dot_tile_scalar(const std::byte* strip, int cols, const BlockQ8K* const* act, int tokens,
-                     float* out) noexcept {
+void dot_tile_scalar(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
+                     int tokens, float* out) noexcept {
     const int blocks = cols / k_block_elems;
     for (int r = 0; r < k_tile_rows; ++r) {
         for (int t = 0; t < tokens; ++t) out[r * tokens + t] = 0.0f;
     }
+    const bool iq4 = fmt == ExpertFormat::iq4_xs;
     std::byte block[k_q4k_bytes];
     for (int sb = 0; sb < blocks; ++sb) {
-        const std::byte* tile = strip + static_cast<std::size_t>(sb) * k_tile_q4k_bytes;
+        const std::byte* tile = strip + static_cast<std::size_t>(sb) * tile_bytes(fmt);
         for (int r = 0; r < k_tile_rows; ++r) {
+            if (iq4) {
+                std::memcpy(block, tile + 2048 + 8 * r, 8);
+                const int gid = r & 7;
+                const int word_row = r >> 3;
+                for (int sub = 0; sub < 8; ++sub) {
+                    for (int j = 0; j < 16; ++j) {
+                        const std::size_t word = static_cast<std::size_t>(
+                            (sub >> 1) * 512 + (gid * 4 + (j >> 2)) * 16 + ((sub & 1) * 2 + word_row) * 4);
+                        block[8 + 16 * sub + j] = tile[word + static_cast<std::size_t>(j & 3)];
+                    }
+                }
+                for (int t = 0; t < tokens; ++t) out[r * tokens + t] += dot_block_iq4xs(block, act[t][sb]);
+                continue;
+            }
             std::memcpy(block, tile + 2048 + 16 * r, 16);
             const int gid = r & 7;
             const int word_row = r >> 3;
@@ -203,8 +243,9 @@ void dot_scalar(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K
         float acc = 0.0f;
         for (int i = 0; i < blocks; ++i) {
             const std::byte* xb = row + static_cast<std::size_t>(i) * bb;
-            acc += fmt == ExpertFormat::q6_k ? dot_block_q6k(xb, act[t][i])
-                                             : dot_block_q45k(xb, fmt == ExpertFormat::q5_k, act[t][i]);
+            acc += fmt == ExpertFormat::q6_k     ? dot_block_q6k(xb, act[t][i])
+                   : fmt == ExpertFormat::iq4_xs ? dot_block_iq4xs(xb, act[t][i])
+                                                 : dot_block_q45k(xb, fmt == ExpertFormat::q5_k, act[t][i]);
         }
         out[t] = acc;
     }
