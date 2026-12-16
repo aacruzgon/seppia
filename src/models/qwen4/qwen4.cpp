@@ -1317,7 +1317,11 @@ void Qwen4Runtime::allocate_scratch() {
         for (int wn : k_wide_buckets) {
             if (wn <= wide_max) resident = std::max(resident, measure_wide(wn));
         }
-        state_->prefill_scratch.resident_bytes = std::min(resident, state_->prefill_scratch.full_bytes);
+        LendScratch& sc = state_->prefill_scratch;
+        sc.resident_bytes = std::min(resident, sc.full_bytes);
+        sc.heap.shrink(0);
+        sc.heap.grow(sc.resident_bytes);
+        sc.heap.grow(sc.full_bytes);
     }
     populate_wide_commit_descs();
 }
