@@ -1150,8 +1150,9 @@ void Qwen4Runtime::allocate_scratch() {
         emit_wide_greedy_head(mw, final_h);
         return mw.total_bytes();
     };
-    const int planned = std::min(cap, cfg_.prefill_chunk_explicit ? cap : k_planned_prefill_chunk_tokens);
-    if (!cfg_.moe_host_bytes.has_value() && expert_stream_wanted() && weights_->moe_cache_slot_bytes > 0 &&
+    int planned = cfg_.prefill_chunk_explicit ? cap : k_planned_prefill_chunk_tokens;
+    if (state_->max_ctx > 0) planned = std::min(planned, state_->max_ctx);
+    if (!cfg_.moe_host_bytes.has_value() && moe_experts_on_host() && weights_->moe_cache_slot_bytes > 0 &&
         planned > k_min_vram_clamped_chunk &&
         weights_->moe_cache_live_slots > weights_->moe_cache_floor_slots) {
         const std::size_t ring = prefill_ring_target_bytes();
@@ -1264,12 +1265,16 @@ int Qwen4Runtime::requested_prefill_chunk() const noexcept {
     return std::max(profile, k_stream_auto_chunk_tokens);
 }
 
-bool Qwen4Runtime::expert_stream_wanted() const noexcept {
-    if (cfg_.prefill_ring_bytes.has_value() && *cfg_.prefill_ring_bytes == 0) return false;
+bool Qwen4Runtime::moe_experts_on_host() const noexcept {
     for (const LayerWeights& lw : weights_->layers) {
         if (lw.moe.source.valid()) return true;
     }
     return false;
+}
+
+bool Qwen4Runtime::expert_stream_wanted() const noexcept {
+    if (cfg_.prefill_ring_bytes.has_value() && *cfg_.prefill_ring_bytes == 0) return false;
+    return moe_experts_on_host();
 }
 
 void Qwen4Runtime::init_expert_stream() {

@@ -565,6 +565,7 @@ class Qwen4Runtime final : public ModelRuntime {
     bool can_use_pruned_unembed() const noexcept;
     void init_pruned_unembed();
     void ensure_kv_capacity(int needed_tokens);
+    bool moe_experts_on_host() const noexcept;
     bool expert_stream_wanted() const noexcept;
     int requested_prefill_chunk() const noexcept;
     std::size_t prefill_ring_target_bytes() const noexcept;
