@@ -2645,7 +2645,7 @@ std::size_t cache_layer(Weights& w, LayerWeights& lw, int experts, int slots, in
             mp.stride_bytes = stride;
             mp.heap.reserve(pool);
             const std::size_t gran = mp.heap.granularity_bytes();
-            mp.chunk_bytes = gran * 2;
+            mp.chunk_bytes = gran;
             const std::size_t floor_bytes =
                 math::align_up(static_cast<std::size_t>(floor_clamped) * stride, gran);
             mp.heap.grow(floor_bytes);
