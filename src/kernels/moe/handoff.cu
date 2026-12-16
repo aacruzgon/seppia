@@ -94,13 +94,26 @@ __device__ unsigned long long block_min_u64(unsigned long long key, unsigned lon
     return best;
 }
 
+__device__ __forceinline__ uint32_t ordered_key(float k) {
+    const uint32_t b = __float_as_uint(k);
+    return (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
+}
+
 __device__ __forceinline__ unsigned long long victim_key(const cache::Table& t, int tid, int live,
                                                          uint32_t clock) {
     if (tid <= 0 || tid >= live) return ~0ull;
-    const bool empty = t.slot_expert[tid] < 0;
+    const int e = t.slot_expert[tid];
+    const bool empty = e < 0;
     const uint32_t st = t.slot_stamp[tid];
     if (!empty && st == clock) return ~0ull;
-    return (static_cast<unsigned long long>(empty ? 0u : st + 1u) << 32) | static_cast<unsigned>(tid);
+    const uint32_t rank = empty ? 0u
+                          : t.lfu_lambda > 0.0f ? min(ordered_key(t.expert_key[e]), 0xfffffffeu) + 1u
+                                                 : st + 1u;
+    return (static_cast<unsigned long long>(rank) << 32) | static_cast<unsigned>(tid);
+}
+
+__device__ __forceinline__ float lfu_bump(float key, float now, int uses) {
+    return now + __logf(__expf(fmaxf(key - now, -80.0f)) + static_cast<float>(uses));
 }
 
 __global__ void __launch_bounds__(k_threads)
@@ -113,15 +126,18 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     __shared__ unsigned long long warp_min[k_threads / 32];
     __shared__ int promote_expert;
     __shared__ int pull_slot[k_max_experts];
+    __shared__ int uses[k_max_experts];
     const int tid = static_cast<int>(threadIdx.x);
     const int lane = tid & 31;
     const int warp = tid >> 5;
     const int n = tokens * top_k;
     const uint32_t clock = t.ctl[0] + 1u;
     const mb::MailboxLayout layout = mb::mailbox_layout(hidden);
+    const bool lfu = t.lfu_lambda > 0.0f;
     if (tid < t.experts) {
         sh.mask[tid] = 0u;
         pull_slot[tid] = -1;
+        uses[tid] = 0;
     }
     if (tid < tokens) sh.any_slot[tid] = 0;
     if (tid == 0) {
@@ -136,6 +152,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         const int e = top_idx[tid];
         slot = t.expert_slot[e];
         const int tok = tid / top_k;
+        if (lfu) atomicAdd(&uses[e], 1);
         if (slot >= 0) {
             sh.any_slot[tok] = slot;
             t.slot_stamp[slot] = clock;
@@ -146,19 +163,27 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         }
     }
     __syncthreads();
+    if (lfu) {
+        if (tid < t.experts && uses[tid] > 0) {
+            t.expert_key[tid] = lfu_bump(t.expert_key[tid], static_cast<float>(clock) * t.lfu_lambda, uses[tid]);
+        }
+        __syncthreads();
+    }
     const int live = static_cast<int>(t.ctl[3]);
     const int max_pulls = min(gpu_fills, sh.cpu_experts - 1);
     int pulls = 0;
     for (; pulls < max_pulls; ++pulls) {
         unsigned long long ck = ~0ull;
         if (tid < t.experts && sh.mask[tid] != 0u && pull_slot[tid] < 0) {
-            ck = (static_cast<unsigned long long>(32 - __popc(sh.mask[tid])) << 32) | static_cast<unsigned>(tid);
+            const uint32_t pref = lfu ? ~ordered_key(t.expert_key[tid]) : 0u;
+            ck = (static_cast<unsigned long long>(32 - __popc(sh.mask[tid])) << 40) |
+                 (static_cast<unsigned long long>(pref) << 8) | static_cast<unsigned>(tid);
         }
         ck = block_min_u64(ck, warp_min, lane, warp);
         const unsigned long long vk = block_min_u64(victim_key(t, tid, live, clock), warp_min, lane, warp);
         if (ck == ~0ull || vk == ~0ull) break;
         if (tid == 0) {
-            const int e = static_cast<int>(ck & 0xffffffffu);
+            const int e = static_cast<int>(ck & 0xffu);
             const int v = static_cast<int>(vk & 0xffffffffu);
             const int old = t.slot_expert[v];
             if (old >= 0) t.expert_slot[old] = -1;

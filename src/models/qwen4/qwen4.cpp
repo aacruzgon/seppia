@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -274,8 +275,11 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     verify_widths_ = {1, 2, 3, 4, 5, 6, 7, 8};
     tap_slot_.assign(static_cast<std::size_t>(model_.num_layers), -1);
 
+    vram_mark("context+streams");
     weights_ = load_weights(cfg_, model_, stream_.get());
+    vram_mark("load_weights rest");
     init_cpu_experts();
+    vram_mark("cpu experts");
     state_->has_ple = weights_->has_ple_table && model_.ple_layer_idx >= 0 &&
                       model_.ple_layer_idx < model_.num_layers &&
                       weights_->layers[static_cast<std::size_t>(model_.ple_layer_idx)].ple.valid();
@@ -348,6 +352,22 @@ CpuExpertErrors read_cpu_expert_errors(const State& st) noexcept {
 }
 
 }  // namespace
+
+void vram_mark(std::string_view what) {
+    static const bool on = !env::str("SEPPIA_VRAM_TRACE").empty();
+    static std::size_t last_used = 0;
+    if (!on) return;
+    std::size_t free_bytes = 0;
+    std::size_t total_bytes = 0;
+    if (cudaMemGetInfo(&free_bytes, &total_bytes) != cudaSuccess) return;
+    const std::size_t used = total_bytes - free_bytes;
+    char msg[192];
+    std::snprintf(msg, sizeof(msg), "qwen4: vram %-28.*s used %8.1f MiB (%+8.1f)",
+                  static_cast<int>(what.size()), what.data(), static_cast<double>(used) / k_mib_bytes,
+                  (static_cast<double>(used) - static_cast<double>(last_used)) / k_mib_bytes);
+    log::info(msg);
+    last_used = used;
+}
 
 void check_cpu_experts(State& st) {
     if (!st.cpu_pool) return;
@@ -478,12 +498,18 @@ void Qwen4Runtime::init_cpu_experts() {
     ch.prefetch = cfg_.cpu_expert_prefetch;
     ch.promote = ch.gpu_fills == 0 && ch.prefetch == 0;
     state_->cpu_channel = ch;
+    const float lfu_decay = env::floating_or("SEPPIA_MOE_LFU_DECAY", 0.0f);
+    const float lfu_lambda =
+        (lfu_decay > 0.0f && lfu_decay < 1.0f) ? -std::log(lfu_decay) : 0.0f;
+    for (LayerWeights& lw : weights_->layers) {
+        if (lw.moe.cache.is_backed()) lw.moe.cache.lfu_lambda = lfu_lambda;
+    }
     char msg[192];
     std::snprintf(msg, sizeof(msg),
                   "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills and %d "
-                  "next-layer prefetches per layer",
+                  "next-layer prefetches per layer, %s victims",
                   state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers,
-                  ch.gpu_fills, ch.prefetch);
+                  ch.gpu_fills, ch.prefetch, lfu_lambda > 0.0f ? "decayed-LFU" : "LRU");
     log::info(msg);
 }
 
@@ -1554,10 +1580,15 @@ void Qwen4Runtime::init_pruned_unembed() {
 void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
     clear_all_graphs();
     state_->pruned_unembed.reset();
+    vram_mark("finalize start");
     allocate_state(fitted_ctx_tokens);
+    vram_mark("allocate_state (kv, gdn)");
     allocate_scratch();
+    vram_mark("allocate_scratch (+trim)");
     init_pruned_unembed();
+    vram_mark("pruned unembed index");
     init_expert_stream();
+    vram_mark("prefill expert ring");
     resize_mtp_drafter_ctx(drafter_, fitted_ctx_tokens);
     kernels::dense::q8_1_prewarm_scratch(stream_.get());
     cuda::sync_setup(stream_.get());

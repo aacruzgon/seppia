@@ -699,5 +699,6 @@ class Qwen4Runtime final : public ModelRuntime {
 };
 
 void check_cpu_experts(State& st);
+void vram_mark(std::string_view what);
 
 }  // namespace seppia::models::qwen4

@@ -12,6 +12,7 @@ namespace seppia::kernels::moe::cache {
 inline constexpr int k_max_experts = 1024;
 inline constexpr int k_max_planes = 6;
 inline constexpr int k_max_stage_planes = 3;
+inline constexpr float k_lfu_unseen = -1.0e30f;
 
 struct Plane {
     const std::byte* src = nullptr;
@@ -35,6 +36,7 @@ struct Table {
     int32_t* expert_slot = nullptr;
     int32_t* slot_expert = nullptr;
     uint32_t* slot_stamp = nullptr;
+    float* expert_key = nullptr;
     int32_t* job_slot = nullptr;
     int32_t* job_expert = nullptr;
     uint32_t* ctl = nullptr;
@@ -43,6 +45,7 @@ struct Table {
     int slots = 0;
     int live_slots = 0;
     int min_occupied_slots = 0;
+    float lfu_lambda = 0.0f;
     bool has_remapped = false;
     Plane planes[k_max_planes]{};
     int plane_count = 0;

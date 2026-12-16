@@ -2923,7 +2923,11 @@ CheckpointLoad load_checkpoint_weights(const RuntimeConfig& cfg, const ModelConf
     const bool allow_head_s8tc =
         ld.is_gguf() && bundle.contains(head_name) &&
         bundle.require(head_name).storage == weights::Storage::q6_k;
+    vram_mark("embed + hc_head");
     w->lm_head = ld.dense(head_name, vocab, hidden, cfg.policy.head, false, allow_head_s8tc);
+    ld.flush();
+    cuda::sync_setup(stream);
+    vram_mark("lm_head");
 
     w->layers.resize(static_cast<std::size_t>(model.num_layers));
     w->resolved_policy.wproj.resize(static_cast<std::size_t>(model.num_layers), dense_fmt);
@@ -3206,6 +3210,7 @@ CheckpointLoad load_checkpoint_weights(const RuntimeConfig& cfg, const ModelConf
     ld.flush();
     uploader.drain();
     cuda::sync_setup(stream);
+    vram_mark("layers (trunk + resident)");
     repack_moe_s8tc_weights(*w, experts, moe_inter, hidden, stream);
     if (lora_stack) {
         lora::verify_all_applied(*lora_stack, lora::Apply::fold, ld.lora_applied_targets(),
@@ -3253,10 +3258,13 @@ CheckpointLoad load_checkpoint_weights(const RuntimeConfig& cfg, const ModelConf
                       static_cast<double>(ld.mixed_gate_up_bytes()) / k_gib_bytes);
         log::info(msg);
     }
+    vram_mark("repack");
     build_caches(*w, residency, experts, stream);
+    vram_mark("expert caches");
     build_expert_sources(*w, experts);
     w->heap.trim();
     ld.release_scratch();
+    vram_mark("heap trim + loader scratch");
 
     if (model.ple_layer_idx >= 0) {
         const PleParams ple_params = PleParams::from_bundle(model, bundle);

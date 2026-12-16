@@ -115,6 +115,7 @@ __global__ void seed_kernel(Table t) {
     const int tid = static_cast<int>(threadIdx.x);
     if (tid < t.experts) {
         t.expert_slot[tid] = tid < t.slots ? tid : -1;
+        t.expert_key[tid] = k_lfu_unseen;
     }
     if (tid < t.slots) {
         t.slot_expert[tid] = tid;
@@ -429,6 +430,7 @@ std::size_t bytes(int experts, int slots) noexcept {
     const auto e = static_cast<std::size_t>(experts);
     const auto s = static_cast<std::size_t>(slots);
     return math::align_up(e * sizeof(int32_t), k_align_bytes) +
+           math::align_up(e * sizeof(float), k_align_bytes) +
            math::align_up(s * sizeof(int32_t), k_align_bytes) * 4 +
            math::align_up(k_ctl_words * sizeof(uint32_t), k_align_bytes) +
            math::align_up(sizeof(Stats), k_align_bytes);
@@ -449,6 +451,7 @@ Table bind(void* base, int experts, int slots) {
     t.expert_slot = static_cast<int32_t*>(take(e * sizeof(int32_t)));
     t.slot_expert = static_cast<int32_t*>(take(s * sizeof(int32_t)));
     t.slot_stamp = static_cast<uint32_t*>(take(s * sizeof(uint32_t)));
+    t.expert_key = static_cast<float*>(take(e * sizeof(float)));
     t.job_slot = static_cast<int32_t*>(take(s * sizeof(int32_t)));
     t.job_expert = static_cast<int32_t*>(take(s * sizeof(int32_t)));
     t.ctl = static_cast<uint32_t*>(take(k_ctl_words * sizeof(uint32_t)));
