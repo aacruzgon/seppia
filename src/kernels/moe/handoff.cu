@@ -173,7 +173,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     }
     if (tid < n && slot < 0) slot = pull_slot[top_idx[tid]];
     if (tid < n) {
-        gpu_idx[tid] = slot >= 0 ? slot : sh.any_slot[tid / top_k];
+        gpu_idx[tid] = slot >= 0 ? slot : (tokens == 1 ? sh.any_slot[tid / top_k] : -1);
         gpu_wts[tid] = slot >= 0 ? top_wts[tid] : 0.0f;
     }
 
