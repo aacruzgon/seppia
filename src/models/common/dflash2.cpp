@@ -1544,6 +1544,7 @@ DFlash2::DFlash2(const draft::Settings& settings, const gpu::Facts& facts, bool 
     }
     fingerprint_hash_ = fp;
 
+    init_draft_trace();
     if (use_cuda_graphs_) ensure_graph(stream);
     drain_guard.armed = false;
 
@@ -1577,7 +1578,6 @@ DFlash2::DFlash2(const draft::Settings& settings, const gpu::Facts& facts, bool 
                   static_cast<double>(heap_.used_bytes()) / (1024.0 * 1024.0),
                   exl3_note.c_str());
     log::info(msg);
-    init_draft_trace();
 }
 
 DFlash2::~DFlash2() noexcept {
