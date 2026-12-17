@@ -424,6 +424,11 @@ Options options_from_env(Options base) {
     apply_env_named("SEPPIA_L2_HINTS", base.overrides.paths.l2_hints, k_l2_hint_names);
     apply_env_named("SEPPIA_PDL", base.overrides.paths.pdl, k_pdl_names);
     apply_env_named("SEPPIA_MOE_MMA", base.overrides.paths.moe_mma, k_moe_mma_names);
+    if (const std::string v = env::str("SEPPIA_MOE_DOWN_TC_MIN_M"); !v.empty()) {
+        const int n = parse::number<int>("SEPPIA_MOE_DOWN_TC_MIN_M", v, v);
+        if (n < 2 || n > 9) parse::fail("SEPPIA_MOE_DOWN_TC_MIN_M", v, "expected 2..9 tokens");
+        base.overrides.paths.moe_down_tc_min_m = n;
+    }
     return base;
 }
 

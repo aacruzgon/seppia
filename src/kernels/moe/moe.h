@@ -34,6 +34,7 @@ struct LaunchPolicy {
     bool block_scaled_mma = false;
     bool split_down_nvfp4 = true;
     bool split_down_mxfp8 = false;
+    int down_tc_min_m = 4;
 };
 
 struct Shape {
