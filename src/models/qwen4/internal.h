@@ -303,6 +303,11 @@ struct WideGraphPayload {
     __nv_bfloat16* final_h = nullptr;
 };
 
+struct WideSplitPayload {
+    SplitTail tail;
+    __nv_bfloat16* final_h = nullptr;
+};
+
 struct WideCommitGraphKey {
     int n = 16;
     bool operator==(const WideCommitGraphKey&) const noexcept = default;
@@ -440,6 +445,7 @@ struct State {
     cuda::Event cpu_pf_go;
     cuda::Event cpu_pf_done;
     int cpu_pf_layer = -1;
+    int pf_barrier_layer = -1;
     kernels::moe::handoff::Channel cpu_channel{};
     bool cpu_fill_pending = false;
     uint64_t cpu_errors_seen = 0;
@@ -632,6 +638,7 @@ class Qwen4Runtime final : public ModelRuntime {
         graphs_.clear();
         split_graphs_.clear();
         wide_graphs_.clear();
+        wide_split_graphs_.clear();
         wide_commit_graphs_.clear();
     }
     bool can_use_pruned_unembed() const noexcept;
@@ -727,8 +734,17 @@ class Qwen4Runtime final : public ModelRuntime {
                           HeadMode head_mode = HeadMode::full_logits, int pruned_top_k = 0,
                           const kernels::TreeSpec* tree_spec_dev = nullptr, int split_layer = -1,
                           const std::function<void()>* on_split = nullptr) const;
-    model::GraphCaptureResult capture_or_replay_split(const GraphKey& key, int m, bool sparse_qsa,
-                                                      HeadMode head_mode, int pruned_top_k);
+    model::GraphCaptureResult capture_or_replay_split(const GraphKey& key, int m,
+                                                      bool record_snapshots, bool sparse_qsa,
+                                                      HeadMode head_mode, int pruned_top_k,
+                                                      int split_layer);
+    model::GraphCaptureResult capture_split(
+        int split_layer, const std::function<void(const std::function<void()>*)>& body,
+        cudaGraphExec_t& head_out, cudaGraphExec_t& tail_out);
+    model::GraphCaptureResult capture_or_replay_wide_split(
+        const WideGraphKey& key, int split_layer,
+        const std::function<__nv_bfloat16*(const std::function<void()>*)>& body,
+        __nv_bfloat16*& final_h);
     const float* run_decode_impl(int m, bool allow_graph, bool deferred_commit,
                                  HeadMode head_mode = HeadMode::full_logits, int pruned_top_k = 0,
                                  const kernels::TreeSpec* tree_spec_dev = nullptr);
@@ -764,8 +780,10 @@ class Qwen4Runtime final : public ModelRuntime {
     model::GraphCache<GraphKey, std::monostate, 64> graphs_;
     model::GraphCache<GraphKey, SplitTail, 32> split_graphs_;
     int decode_split_layer_ = 0;
+    int verify_split_layer_ = 0;
     gpu::Facts hc_facts_{};
     model::GraphCache<WideGraphKey, WideGraphPayload, 32> wide_graphs_;
+    model::GraphCache<WideGraphKey, WideSplitPayload, 32> wide_split_graphs_;
     model::GraphCache<WideCommitGraphKey, std::monostate, 16> wide_commit_graphs_;
     std::vector<int> verify_widths_;
     bool graphs_enabled_ = true;

@@ -1664,7 +1664,8 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 (cpu_moe && state_->cpu_channel.prefetch > 0 && moe_layer + 1 < model_.num_layers)
                     ? &weights_->layers[static_cast<std::size_t>(moe_layer + 1)]
                     : nullptr;
-            const bool prefetch_next = next_lw != nullptr && next_lw->moe.cache.active();
+            const bool prefetch_next = next_lw != nullptr && next_lw->moe.cache.active() &&
+                                       moe_layer + 1 != state_->pf_barrier_layer;
             if (prefetch_next) {
                 const cudaStream_t ps = state_->cpu_pf_stream.get();
                 state_->cpu_pf_fork.record(main_stream);
@@ -2095,18 +2096,21 @@ const float* Qwen4Runtime::run_decode_impl(int m, bool allow_graph, bool record_
     const int top_blocks = idx_budget / idx_ratio;
     const bool sparse_qsa = top_blocks > 0 && ((state_->cur_pos + m) / idx_ratio) > top_blocks;
 
-    const bool split_graph = use_graph && decode_split_layer_ > 0 &&
-                             decode_split_layer_ < model_.num_layers && !record_snapshots && !is_tree;
+    const int split_layer = record_snapshots ? verify_split_layer_ : decode_split_layer_;
+    const bool split_graph =
+        use_graph && split_layer > 0 && split_layer < model_.num_layers && !is_tree;
     if (split_graph) {
-        const GraphKey key{m, false, sparse_qsa, head_mode,
+        const GraphKey key{m, record_snapshots, sparse_qsa, head_mode,
                            head_mode == HeadMode::pruned_topk ? pruned_top_k : 0, false};
-        const auto r = capture_or_replay_split(key, m, sparse_qsa, head_mode, pruned_top_k);
+        const auto r = capture_or_replay_split(key, m, record_snapshots, sparse_qsa, head_mode,
+                                               pruned_top_k, split_layer);
         if (r.status == model::GraphReplay::fallback) {
             nn::Ctx c = nn::Ctx::over(state_->decode_scratch.data(),
                                       state_->decode_scratch.capacity_bytes(), stream_.get());
-            emit_decode_full(c, m, false, sparse_qsa, head_mode, pruned_top_k, nullptr);
+            emit_decode_full(c, m, record_snapshots, sparse_qsa, head_mode, pruned_top_k, nullptr);
         }
-        model::record_graph_result(perf::state().decode_graph, r);
+        model::record_graph_result(
+            record_snapshots ? perf::state().spec_graph : perf::state().decode_graph, r);
     } else if (use_graph) {
         const GraphKey key{m, record_snapshots, sparse_qsa, head_mode,
                            head_mode == HeadMode::pruned_topk ? pruned_top_k : 0, is_tree};
@@ -2146,15 +2150,10 @@ const float* Qwen4Runtime::run_decode_impl(int m, bool allow_graph, bool record_
     return state_->dev_logits;
 }
 
-model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& key, int m,
-                                                                bool sparse_qsa, HeadMode head_mode,
-                                                                int pruned_top_k) {
+model::GraphCaptureResult Qwen4Runtime::capture_split(
+    int split_layer, const std::function<void(const std::function<void()>*)>& body,
+    cudaGraphExec_t& head_out, cudaGraphExec_t& tail_out) {
     Stream stream = stream_.get();
-    if (auto* hit = split_graphs_.find(key)) {
-        CUDA_CHECK(cudaGraphLaunch(hit->exec, stream));
-        CUDA_CHECK(cudaGraphLaunch(hit->payload.exec, stream));
-        return {model::GraphReplay::hit, nullptr};
-    }
     cudaGraph_t head = nullptr;
     cudaGraph_t tail = nullptr;
     auto discard = [&](const char* why) -> model::GraphCaptureResult {
@@ -2173,15 +2172,17 @@ model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& 
         (void)cudaGetLastError();
         return discard("split_capture_begin");
     }
+    struct BarrierGuard {
+        State* st;
+        ~BarrierGuard() noexcept { st->pf_barrier_layer = -1; }
+    } barrier{state_.get()};
+    state_->pf_barrier_layer = split_layer;
     try {
-        nn::Ctx c = nn::Ctx::over(state_->decode_scratch.data(),
-                                  state_->decode_scratch.capacity_bytes(), stream);
         const std::function<void()> on_split = [&] {
             CUDA_CHECK(cudaStreamEndCapture(stream, &head));
             CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
         };
-        emit_decode_full(c, m, false, sparse_qsa, head_mode, pruned_top_k, nullptr,
-                         decode_split_layer_, &on_split);
+        body(&on_split);
         CUDA_CHECK(cudaStreamEndCapture(stream, &tail));
     } catch (const std::exception&) {
         return discard("split_capture");
@@ -2198,10 +2199,64 @@ model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& 
     }
     (void)cudaGraphDestroy(head);
     (void)cudaGraphDestroy(tail);
-    auto& entry = split_graphs_.insert(key, head_exec.release(), SplitTail{tail_exec.release()});
+    head_out = head_exec.release();
+    tail_out = tail_exec.release();
+    return {model::GraphReplay::captured, nullptr};
+}
+
+model::GraphCaptureResult Qwen4Runtime::capture_or_replay_split(const GraphKey& key, int m,
+                                                                bool record_snapshots,
+                                                                bool sparse_qsa, HeadMode head_mode,
+                                                                int pruned_top_k, int split_layer) {
+    Stream stream = stream_.get();
+    if (auto* hit = split_graphs_.find(key)) {
+        CUDA_CHECK(cudaGraphLaunch(hit->exec, stream));
+        CUDA_CHECK(cudaGraphLaunch(hit->payload.exec, stream));
+        return {model::GraphReplay::hit, nullptr};
+    }
+    cudaGraphExec_t head = nullptr;
+    cudaGraphExec_t tail = nullptr;
+    const auto r = capture_split(
+        split_layer,
+        [&](const std::function<void()>* on_split) {
+            nn::Ctx c = nn::Ctx::over(state_->decode_scratch.data(),
+                                      state_->decode_scratch.capacity_bytes(), stream);
+            emit_decode_full(c, m, record_snapshots, sparse_qsa, head_mode, pruned_top_k, nullptr,
+                             split_layer, on_split);
+        },
+        head, tail);
+    if (r.status == model::GraphReplay::fallback) return r;
+    auto& entry = split_graphs_.insert(key, head, SplitTail{tail});
     CUDA_CHECK(cudaGraphLaunch(entry.exec, stream));
     CUDA_CHECK(cudaGraphLaunch(entry.payload.exec, stream));
-    return {model::GraphReplay::captured, nullptr};
+    return r;
+}
+
+model::GraphCaptureResult Qwen4Runtime::capture_or_replay_wide_split(
+    const WideGraphKey& key, int split_layer,
+    const std::function<__nv_bfloat16*(const std::function<void()>*)>& body,
+    __nv_bfloat16*& final_h) {
+    Stream stream = stream_.get();
+    if (auto* hit = wide_split_graphs_.find(key)) {
+        CUDA_CHECK(cudaGraphLaunch(hit->exec, stream));
+        CUDA_CHECK(cudaGraphLaunch(hit->payload.tail.exec, stream));
+        final_h = hit->payload.final_h;
+        return {model::GraphReplay::hit, nullptr};
+    }
+    cudaGraphExec_t head = nullptr;
+    cudaGraphExec_t tail = nullptr;
+    __nv_bfloat16* captured_final = nullptr;
+    const auto r = capture_split(
+        split_layer,
+        [&](const std::function<void()>* on_split) { captured_final = body(on_split); }, head,
+        tail);
+    if (r.status == model::GraphReplay::fallback) return r;
+    auto& entry =
+        wide_split_graphs_.insert(key, head, WideSplitPayload{SplitTail{tail}, captured_final});
+    CUDA_CHECK(cudaGraphLaunch(entry.exec, stream));
+    CUDA_CHECK(cudaGraphLaunch(entry.payload.tail.exec, stream));
+    final_h = captured_final;
+    return r;
 }
 
 void Qwen4Runtime::upload_ple_prev_from_history() {
@@ -2572,7 +2627,8 @@ Qwen4Runtime::WidePassOut Qwen4Runtime::run_wide_layers(std::span<const int32_t>
         graphs_enabled_ && !crosses_budget && sparse_ws_ok && (!state_->has_ple || ple_uva);
 
     nn::Tensor<__nv_bfloat16> final_h{};
-    auto run_body = [&](nn::Ctx& body_c, const int64_t* pos_dev_arg) {
+    auto run_body = [&](nn::Ctx& body_c, const int64_t* pos_dev_arg, int split_layer,
+                        const std::function<void()>* on_split) {
         if (kv::is_sealed(state_->kv_fmt) && state_->num_full > 0) {
             auto bak = make_seal_win_copy(model_, *state_, ws.seal_win_bak);
             if (pos_dev_arg != nullptr) {
@@ -2605,6 +2661,18 @@ Qwen4Runtime::WidePassOut Qwen4Runtime::run_wide_layers(std::span<const int32_t>
         bool hc_norm_valid = false;
         bool hc_q8_valid = false;
         for (int il = 0; il < model_.num_layers; ++il) {
+            if (il == split_layer && on_split != nullptr && !body_c.is_measuring()) {
+                if (state_->cpu_pf_layer >= 0) {
+                    state_->cpu_pf_done.wait(body_c.stream);
+                    state_->cpu_pf_layer = -1;
+                }
+                if (state_->cpu_fill_pending) {
+                    state_->cpu_fill_join.record(state_->cpu_fill_stream.get());
+                    state_->cpu_fill_join.wait(body_c.stream);
+                    state_->cpu_fill_pending = false;
+                }
+                (*on_split)();
+            }
             if (il == ple_layer && !ple_uva) {
                 if (ple_layer > 0) stage_ple_from_history(0, tokens);
                 state_->ple_ready_event[0].wait(stream_.get());
@@ -2635,24 +2703,45 @@ Qwen4Runtime::WidePassOut Qwen4Runtime::run_wide_layers(std::span<const int32_t>
         CUDA_CHECK(cudaMemcpyAsync(state_->dev_pos, state_->host_pos_pinned, 2 * sizeof(int64_t),
                                    cudaMemcpyHostToDevice, stream_.get()));
         const WideGraphKey wkey{n, sparse_wide, record_taps, head_mode};
-        model::GraphCacheEntry<WideGraphKey, WideGraphPayload>* entry = nullptr;
-        const auto r = model::capture_or_replay(
-            wide_graphs_, wkey, stream_.get(),
-            [&] {
-                auto sc = c.scope();
-                run_body(c, state_->dev_pos);
-            },
-            [&] { return WideGraphPayload{final_h.data}; }, &entry);
-        if (r.status == model::GraphReplay::fallback) {
-            perf::state().note("wide_graph_fallback",
-                               r.error ? r.error : "wide verify graph capture failed");
-            run_body(c, nullptr);
-        } else if (entry != nullptr && head_mode == HeadMode::full_logits) {
-            final_h = nn::Tensor<__nv_bfloat16>{entry->payload.final_h, n, hidden};
+        const int split_layer = verify_split_layer_;
+        if (split_layer > 0 && split_layer < model_.num_layers) {
+            __nv_bfloat16* split_final = nullptr;
+            const auto r = capture_or_replay_wide_split(
+                wkey, split_layer,
+                [&](const std::function<void()>* on_split) {
+                    auto sc = c.scope();
+                    run_body(c, state_->dev_pos, split_layer, on_split);
+                    return final_h.data;
+                },
+                split_final);
+            if (r.status == model::GraphReplay::fallback) {
+                perf::state().note("wide_graph_fallback",
+                                   r.error ? r.error : "wide verify split graph capture failed");
+                run_body(c, nullptr, -1, nullptr);
+            } else if (head_mode == HeadMode::full_logits) {
+                final_h = nn::Tensor<__nv_bfloat16>{split_final, n, hidden};
+            }
+            model::record_graph_result(perf::state().spec_graph, r, "wide_graph_fallback");
+        } else {
+            model::GraphCacheEntry<WideGraphKey, WideGraphPayload>* entry = nullptr;
+            const auto r = model::capture_or_replay(
+                wide_graphs_, wkey, stream_.get(),
+                [&] {
+                    auto sc = c.scope();
+                    run_body(c, state_->dev_pos, -1, nullptr);
+                },
+                [&] { return WideGraphPayload{final_h.data}; }, &entry);
+            if (r.status == model::GraphReplay::fallback) {
+                perf::state().note("wide_graph_fallback",
+                                   r.error ? r.error : "wide verify graph capture failed");
+                run_body(c, nullptr, -1, nullptr);
+            } else if (entry != nullptr && head_mode == HeadMode::full_logits) {
+                final_h = nn::Tensor<__nv_bfloat16>{entry->payload.final_h, n, hidden};
+            }
+            model::record_graph_result(perf::state().spec_graph, r, "wide_graph_fallback");
         }
-        model::record_graph_result(perf::state().spec_graph, r, "wide_graph_fallback");
     } else {
-        run_body(c, nullptr);
+        run_body(c, nullptr, -1, nullptr);
     }
 
     const uint16_t* const tap_ptr =
