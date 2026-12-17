@@ -51,3 +51,9 @@ all3 155.0/131.4/280.4 and 162.2/128.8/282.1. The two base runs differ by 4% on 
 3. Follow-up: let the slot trim reclaim sub-granule savings (int4 alone freed 88 MiB with no slot), or pair savings so they cross 80 MiB.
 
 Raw logs, per-task tables and the summary scripts are in the session share (r6/logs/w16-*, window16-table.txt, window16-sametext.txt).
+
+## Open question (not investigated yet)
+
+Why do two greedy runs with the same binary and settings give different text on 3/18 tasks? Hypothesis: numerics. The CPU and GPU expert
+paths round differently, and which path an expert takes depends on cache residency, which depends on timing. To check later: force
+all experts onto one path (or replay with a fixed residency trace) and test whether the outputs become repeatable.
