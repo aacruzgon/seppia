@@ -45,6 +45,9 @@ class ExpertStream {
     explicit operator bool() const noexcept { return ring_bytes_ > 0; }
     std::size_t ring_bytes() const noexcept { return ring_bytes_; }
     bool mapped() const noexcept { return ring_.mapped_bytes() >= ring_bytes_ && ring_bytes_ > 0; }
+    bool aliases(unsigned long long handle) const noexcept {
+        return ring_.offset_of(handle) != static_cast<std::size_t>(-1);
+    }
     void map();
     void unmap();
     void map_aliased(std::span<const std::pair<unsigned long long, std::size_t>> chunks, std::size_t& next);
