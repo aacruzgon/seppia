@@ -192,6 +192,21 @@ constexpr int wide_max_tokens(bool max_tokens_explicit, int max_tokens) noexcept
     return std::min(max_tokens, k_suffix_wide_max_tokens);
 }
 
+constexpr int wide_bucket_by_window(const SuffixWideMatch& m, int window_tokens, int cap) noexcept {
+    if (window_tokens >= 128 && m.count >= 64 && cap >= 127) return 127;
+    if (window_tokens >= 64 && m.count >= 32 && cap >= 63) return 63;
+    if (window_tokens >= 32 && m.count >= 16 && cap >= 31) return 31;
+    if (window_tokens >= 16 && m.count >= 8 && cap >= 15) return 15;
+    if (m.match_len >= 12 && m.count >= 8 && cap >= 15) return 15;
+    return 0;
+}
+
+constexpr int wide_bucket_by_count(const SuffixWideMatch& m, int cap) noexcept {
+    if (m.count >= 64 && cap >= 127) return 127;
+    if (m.count >= 32 && cap >= 63) return 63;
+    return 0;
+}
+
 inline int lookup_wide_suffix(const SuffixIndex& suffix, const SuffixAimd& aimd, int max_tokens,
                               std::span<int32_t> out_tokens, float temperature) noexcept {
     if (temperature > 0.0f || max_tokens < k_suffix_aimd_min_tokens) return 0;

@@ -58,6 +58,7 @@ struct Settings {
     std::optional<float> zero_draft_cost_ratio;
     std::optional<bool> tree_verify;
     std::optional<bool> suffix_slow_start;
+    std::optional<bool> suffix_wide_by_count;
     weights::DenseFormat weight_format = weights::DenseFormat::bf16;
     std::optional<bool> host_codebooks;
     bool has_dflash2_suffix = true;

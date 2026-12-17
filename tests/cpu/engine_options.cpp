@@ -152,6 +152,14 @@ void test_env_parsing() {
         test::ScopedEnv g("SEPPIA_DFLASH2_SUFFIX", tc.first);
         SEPPIA_TEST_EQ(options_from_env().drafter.has_dflash2_suffix, tc.second);
     }
+    {
+        test::ScopedEnv g("SEPPIA_SUFFIX_WIDE_BY_COUNT", nullptr);
+        SEPPIA_TEST_CHECK(!options_from_env().drafter.suffix_wide_by_count.has_value());
+    }
+    for (const std::pair<const char*, bool> tc : {std::pair{"0", false}, {"1", true}}) {
+        test::ScopedEnv g("SEPPIA_SUFFIX_WIDE_BY_COUNT", tc.first);
+        SEPPIA_TEST_CHECK(options_from_env().drafter.suffix_wide_by_count == std::optional<bool>{tc.second});
+    }
     for (const std::pair<const char*, const char*> bad : {
              std::pair{"SEPPIA_DFLASH2_HOST_CODEBOOKS", "bogus"},
              {"SEPPIA_DFLASH2_SUFFIX", "bogus"},
@@ -798,9 +806,18 @@ void test_perf_state_and_graph_stats() {
     perf::record_spec_source(perf::SpecSource::drafter, 2, 9);
     SEPPIA_TEST_EQ(perf::format_spec_shape(),
                    std::string("spec_k=0:1,2:1,5:1,7:1 spec_pos=3/3,3/3,2/2,1/2,1/2,0/1,0/1"));
+    SEPPIA_TEST_CHECK(perf::format_spec_wide().empty());
+    perf::record_spec_wide(127, 120, 350.5);
+    perf::record_spec_wide(63, 10, 300.0);
+    perf::record_spec_wide(15, 2, 100.0);
+    perf::record_spec_wide(127, 127, 360.0);
+    perf::record_spec_wide(200, 3, 10.0);
+    SEPPIA_TEST_EQ(perf::format_spec_wide(), std::string("15:1/2/100.0,63:1/10/300.0,127:3/250/720.5"));
+    SEPPIA_TEST_CHECK(ps.format_summary(sum).ends_with(" spec_wide=15:1/2/100.0,63:1/10/300.0,127:3/250/720.5"));
     ps.reset_request();
     SEPPIA_TEST_CHECK(perf::format_spec_sources().empty());
     SEPPIA_TEST_CHECK(perf::format_spec_shape().empty());
+    SEPPIA_TEST_CHECK(perf::format_spec_wide().empty());
 
     log::clear_recent();
     log::set_console_echo(false);

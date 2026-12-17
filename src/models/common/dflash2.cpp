@@ -842,6 +842,7 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
                             draft::k_suffix_placeholder_sentinel, settings, facts, use_cuda_graphs,
                             model_path, shared_weights, max_ctx_tokens, stream) {
         placeholder_id_ = inner_.config().mask_token_id;
+        wide_by_count_ = settings.suffix_wide_by_count.value_or(false);
     }
 
     std::string_view display_name() const noexcept override { return "DFlash2 + Suffix drafter"; }
@@ -889,13 +890,9 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
         if (!m.from_corpus && m.match_len >= 12 && m.count >= 16) {
             eff_win = std::max(eff_win, std::min(32, wide_cap + 1));
         }
-        int k = 0;
-        if (eff_win >= 128 && m.count >= 64 && wide_cap >= 127) k = 127;
-        else if (eff_win >= 64 && m.count >= 32 && wide_cap >= 63) k = 63;
-        else if (eff_win >= 32 && m.count >= 16 && wide_cap >= 31) k = 31;
-        else if (eff_win >= 16 && m.count >= 8 && wide_cap >= 15) k = 15;
-        else if (m.match_len >= 12 && m.count >= 8 && wide_cap >= 15) k = 15;
-        else return 0;
+        const int k = wide_by_count_ ? draft::wide_bucket_by_count(m, wide_cap)
+                                     : draft::wide_bucket_by_window(m, eff_win, wide_cap);
+        if (k == 0) return 0;
         const int32_t pad_tok = out_tokens[static_cast<std::size_t>(m.count - 1)];
         for (int i = m.count; i < k; ++i) {
             out_tokens[static_cast<std::size_t>(i)] = pad_tok;
@@ -1061,6 +1058,7 @@ class HybridDFlash2 final : public models::SuffixHybridMixin<DFlash2> {
   private:
     int tree_wide_win_ = 8;
     int last_override_ = 0;
+    bool wide_by_count_ = false;
 };
 
 }

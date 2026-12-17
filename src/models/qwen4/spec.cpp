@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -597,10 +598,14 @@ SpecStats Qwen4Runtime::run_spec_decode(
         if (is_wide) {
             k_draft = wide_k;
             batch_tokens[0] = anchor;
+            const auto wide_t0 = std::chrono::steady_clock::now();
             WideVerifyOut wv = verify_wide_round(
                 std::span<const int32_t>(batch_tokens.data(), static_cast<std::size_t>(k_draft + 1)),
                 round_pos, need_dflash_taps, sampler, rng, hws, modifier,
                 constrain_round ? constraint : nullptr, drafter);
+            perf::record_spec_wide(
+                k_draft, wv.accepted,
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - wide_t0).count());
             accepted = wv.accepted;
             next_tok = wv.next_tok;
             round_taps_ptr = wv.taps_ptr;

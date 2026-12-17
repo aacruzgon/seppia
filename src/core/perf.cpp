@@ -4,6 +4,7 @@
 #include "core/log.h"
 
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <format>
 #include <mutex>
@@ -54,6 +55,28 @@ struct SpecShapeStats {
 
 SpecShapeStats& spec_shape() noexcept {
     static SpecShapeStats stats;
+    return stats;
+}
+
+constexpr int k_wide_slots = 4;
+constexpr int k_wide_bucket_tokens[k_wide_slots] = {15, 31, 63, 127};
+
+struct SpecWideStats {
+    std::atomic<int> rounds[k_wide_slots]{};
+    std::atomic<int> accepted[k_wide_slots]{};
+    std::atomic<int64_t> us[k_wide_slots]{};
+
+    void reset() noexcept {
+        for (int i = 0; i < k_wide_slots; ++i) {
+            rounds[i].store(0, std::memory_order_relaxed);
+            accepted[i].store(0, std::memory_order_relaxed);
+            us[i].store(0, std::memory_order_relaxed);
+        }
+    }
+};
+
+SpecWideStats& spec_wide() noexcept {
+    static SpecWideStats stats;
     return stats;
 }
 
@@ -115,6 +138,7 @@ void State::reset() {
     moe_mma.reset();
     spec_sources().reset();
     spec_shape().reset();
+    spec_wide().reset();
     std::lock_guard<std::mutex> lk(notes_mu);
     notes.clear();
 }
@@ -124,6 +148,7 @@ void State::reset_request() {
     spec_graph.reset_request();
     spec_sources().reset();
     spec_shape().reset();
+    spec_wide().reset();
     std::lock_guard<std::mutex> lk(notes_mu);
     notes.clear();
 }
@@ -148,6 +173,28 @@ std::string format_spec_sources() {
         out += std::format("{}{}:{}/{}/{}", out.empty() ? "" : ",", k_names[i], r,
                            s.accepted[i].load(std::memory_order_relaxed),
                            s.proposed[i].load(std::memory_order_relaxed));
+    }
+    return out;
+}
+
+void record_spec_wide(int proposed_tokens, int accepted_tokens, double ms) noexcept {
+    int slot = 0;
+    while (slot + 1 < k_wide_slots && proposed_tokens > k_wide_bucket_tokens[slot]) ++slot;
+    SpecWideStats& s = spec_wide();
+    s.rounds[slot].fetch_add(1, std::memory_order_relaxed);
+    s.accepted[slot].fetch_add(accepted_tokens, std::memory_order_relaxed);
+    s.us[slot].fetch_add(static_cast<int64_t>(ms * 1000.0), std::memory_order_relaxed);
+}
+
+std::string format_spec_wide() {
+    const SpecWideStats& s = spec_wide();
+    std::string out;
+    for (int i = 0; i < k_wide_slots; ++i) {
+        const int n = s.rounds[i].load(std::memory_order_relaxed);
+        if (n == 0) continue;
+        out += std::format("{}{}:{}/{}/{:.1f}", out.empty() ? "" : ",", k_wide_bucket_tokens[i], n,
+                           s.accepted[i].load(std::memory_order_relaxed),
+                           static_cast<double>(s.us[i].load(std::memory_order_relaxed)) / 1000.0);
     }
     return out;
 }
@@ -206,6 +253,7 @@ std::string State::format_summary(const Summary& s) const {
     }
     if (const std::string src = format_spec_sources(); !src.empty()) line += " spec_src=" + src;
     if (const std::string shape = format_spec_shape(); !shape.empty()) line += " " + shape;
+    if (const std::string wide = format_spec_wide(); !wide.empty()) line += " spec_wide=" + wide;
     return line;
 }
 

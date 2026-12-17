@@ -762,6 +762,32 @@ void test_suffix_aimd() {
     SEPPIA_TEST_CHECK(slow.allows_fast());
 }
 
+void test_wide_buckets() {
+    const auto match = [](int count, int match_len) {
+        draft::SuffixWideMatch m{};
+        m.count = count;
+        m.match_len = match_len;
+        return m;
+    };
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 20), 8, 127), 15);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 8), 8, 127), 0);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 8), 16, 127), 15);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 20), 32, 127), 31);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 20), 64, 127), 63);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 20), 128, 127), 127);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(40, 20), 128, 127), 63);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(127, 20), 128, 62), 31);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_window(match(7, 20), 128, 127), 0);
+
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(127, 6), 127), 127);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(64, 6), 127), 127);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(63, 6), 127), 63);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(32, 6), 127), 63);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(31, 30), 127), 0);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(127, 6), 126), 63);
+    SEPPIA_TEST_EQ(draft::wide_bucket_by_count(match(127, 6), 62), 0);
+}
+
 void test_bind_verify_proposal() {
     const int32_t stale_dflash_tokens[4] = {10, 20, 30, 40};
     const int32_t actual_input_tokens[4] = {91, 92, 93, 94};
@@ -818,6 +844,7 @@ int main() {
         test_tier2_mmap_and_validation();
         test_wide_lookup_tier1_and_tier2();
         test_suffix_aimd();
+        test_wide_buckets();
         test_bind_verify_proposal();
         test_tree_graft_topology();
         test_lookup_latency_budget();
