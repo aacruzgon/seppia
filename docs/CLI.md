@@ -366,7 +366,7 @@ All CLI flags take precedence over environment variables. Engine environment var
 | `SEPPIA_L2_HINTS` | — | GPU default | Override L2 cache hint policy: `off` or `evict_first` (requires CUDA 13.4+ build/runtime, driver 12.4+, `sm_80+`) |
 | `SEPPIA_PDL` | — | GPU default | Override Programmatic Dependent Launch: `off` or `on` (requires `sm_90+`) |
 | `SEPPIA_MOE_MMA` | — | GPU default | Override MoE MMA kernel path: `bf16_dequant` or `block_scaled_120a` (requires `sm_120a`) |
-| `SEPPIA_VERIFY_GRAPH_SPLIT` | — | `0` | Capture each speculative verify step as two CUDA graphs split before this layer (0 = one graph), so the tail graph's host launch overlaps the head's execution; no next-layer prefetch crosses the split |
+| `SEPPIA_VERIFY_GRAPH_SPLIT` | — | `1` | Capture each speculative verify step as two CUDA graphs split before this layer (0 = one graph; 1 = layer 0 as the head graph), so the tail graph's host launch overlaps the head's execution; no next-layer prefetch crosses the split |
 | `SEPPIA_MOE_DOWN_TC_MIN_M` | — | `2` | Smallest multi-token step width whose k-quant expert down projection uses the int8 tensor-core kernel instead of the dp4a kernel (2-9; 9 = never) |
 
 ### Speculative Decoding & Model-Runtime Tuning
