@@ -3,6 +3,7 @@
 #include "core/cuda_check.h"
 #include "core/check.h"
 #include "core/perf.h"
+#include "core/perf_spec.h"
 #include "models/common/spec_helpers.h"
 #include "models/qwen4/kernels.h"
 #include "models/common/logprob_capture.h"
@@ -90,6 +91,18 @@ void Qwen4Runtime::run_greedy_step1() {
     const kernels::head::Workspace hws{state_->head_scratch, state_->head_scratch_bytes,
                                        state_->head_counters, state_->head_counter_bytes};
     sampler.argmax(c, {logits, 1, model_.vocab_size}, state_->dev_argmax, model_.vocab_size, hws);
+}
+
+const float* Qwen4Runtime::step_logits(std::span<const int32_t> tokens, int position) {
+    sync_pending_draft_prompt();
+    if (position < static_cast<int>(state_->token_history.size())) {
+        state_->token_history.resize(static_cast<std::size_t>(position));
+    }
+    set_inputs(tokens, position);
+    const float* logits = run_step(static_cast<int>(tokens.size()));
+    state_->token_history.insert(state_->token_history.end(), tokens.begin(), tokens.end());
+    state_->cur_pos = position + static_cast<int>(tokens.size());
+    return logits;
 }
 
 const float* Qwen4Runtime::decode_logits(int32_t token, int position) {
@@ -576,6 +589,7 @@ SpecStats Qwen4Runtime::run_spec_decode(
                              rem_ctx >= k_max_decode_m;
         int k_draft = 0;
         int accepted = 0;
+        bool host_suffix_round = false;
         int32_t next_tok = 0;
         const uint16_t* round_taps_ptr = taps_dev;
         flush_pending_tree_commit();
@@ -635,6 +649,7 @@ SpecStats Qwen4Runtime::run_spec_decode(
             const int max_k_bound = std::min({k_max_decode_m - 1, rem_ctx - 1, rem_gen - 1});
             const bool have_host_suffix = !is_wide && wide_raw >= k_max_decode_m &&
                                           prop.tree_spec_dev == nullptr && max_k_bound > 0;
+            host_suffix_round = have_host_suffix;
             const int max_k = have_host_suffix
                                   ? max_k_bound
                                   : std::min(prop.max_tokens, max_k_bound);
@@ -693,6 +708,8 @@ SpecStats Qwen4Runtime::run_spec_decode(
                 modifier.commit(std::span<const int32_t>(&single_tok, 1), stream_.get());
                 ++stats.generated_tokens;
                 ++stats.rounds;
+                perf::record_spec_source(perf::SpecSource::drafter, 0, 0);
+                drafter.note_round(draft::RoundSource::drafter, 0, 0);
                 const bool hit_stop = is_stop_token(single_tok, stop_ids);
                 const bool hit_len = stats.generated_tokens >= max_new_tokens;
                 const bool hit_ctx = pos >= state_->max_ctx;
@@ -805,6 +822,17 @@ SpecStats Qwen4Runtime::run_spec_decode(
         stats.rounds += 1;
         stats.accepted_tokens += keep_round_acc;
         stats.generated_tokens += emit_n;
+        {
+            const auto src = is_wide             ? draft::RoundSource::wide
+                             : host_suffix_round ? draft::RoundSource::host_suffix
+                                                 : draft::RoundSource::drafter;
+            perf::record_spec_source(
+                is_wide             ? perf::SpecSource::wide
+                : host_suffix_round ? perf::SpecSource::host_suffix
+                                    : perf::SpecSource::drafter,
+                k_draft, keep_round_acc);
+            drafter.note_round(src, k_draft, keep_round_acc);
+        }
 
         const std::span<const int32_t> emit_span(committed.data(), static_cast<std::size_t>(emit_n));
         const bool pre_cancel = cancel.is_requested();

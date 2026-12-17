@@ -26,6 +26,7 @@ class LogitsSession {
 
     std::vector<float> prefill_logits(std::span<const int32_t> ids);
     std::vector<float> decode_logits(int32_t token, int pos);
+    std::vector<float> step_logits(std::span<const int32_t> tokens, int pos);
 
   private:
     std::unique_ptr<models::ModelRuntime> runtime_;

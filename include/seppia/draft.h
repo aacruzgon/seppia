@@ -40,6 +40,12 @@ enum class Mode : uint8_t {
     greedy_only,
 };
 
+enum class RoundSource : uint8_t {
+    drafter,
+    host_suffix,
+    wide,
+};
+
 struct Settings {
     float min_confidence = 0.8f;
     bool min_confidence_explicit = false;
@@ -48,6 +54,9 @@ struct Settings {
     std::optional<std::filesystem::path> suffix_corpus_path;
     int max_tokens = 7;
     bool max_tokens_explicit = false;
+    std::optional<float> step_cost_ratio;
+    std::optional<bool> tree_verify;
+    std::optional<bool> suffix_slow_start;
     weights::DenseFormat weight_format = weights::DenseFormat::bf16;
     std::optional<bool> host_codebooks;
     bool has_dflash2_suffix = true;
@@ -108,6 +117,7 @@ class Drafter {
                                int /*max_width*/) noexcept {}
     virtual void set_suffix_hint(int /*match_len*/,
                                  std::span<const int32_t> /*tokens*/) noexcept {}
+    virtual void note_history(std::span<const int32_t> /*tokens*/) {}
     virtual bool supports_device_overlap() const noexcept { return false; }
     virtual const void* native_tree_proposal_dev() const noexcept { return nullptr; }
     virtual bool native_tree_enabled_at(int /*pos*/) const noexcept { return false; }
@@ -137,6 +147,8 @@ class Drafter {
 
     virtual int wide_draft_tokens(std::span<int32_t>, float) const noexcept { return 0; }
     virtual void on_wide_round(int, int) noexcept {}
+    virtual void note_round(RoundSource /*source*/, int /*proposed_tokens*/,
+                            int /*accepted_tokens*/) noexcept {}
 
     virtual void save_checkpoint(Stream stream) = 0;
     virtual void restore_checkpoint(Stream stream) = 0;

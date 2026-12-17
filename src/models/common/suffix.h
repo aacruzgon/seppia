@@ -63,8 +63,20 @@ static_assert(!std::is_polymorphic_v<SuffixMatch>);
 
 class SuffixAimd {
   public:
-    constexpr void reset() noexcept { window_tokens_ = k_suffix_aimd_init_tokens; }
+    constexpr void reset() noexcept {
+        window_tokens_ = slow_start_ ? k_suffix_aimd_min_tokens : k_suffix_aimd_init_tokens;
+    }
+    constexpr void set_slow_start(bool enabled) noexcept {
+        slow_start_ = enabled;
+        reset();
+    }
     constexpr int window_tokens() const noexcept { return window_tokens_; }
+    constexpr bool allows_fast() const noexcept {
+        return !slow_start_ || window_tokens_ >= k_suffix_aimd_init_tokens;
+    }
+    constexpr void on_probe_hit() noexcept {
+        window_tokens_ = std::max(window_tokens_, k_suffix_aimd_init_tokens);
+    }
 
     constexpr void on_round(int proposed_tokens, int accepted_tokens) noexcept {
         if (proposed_tokens < k_suffix_aimd_min_tokens) return;
@@ -79,7 +91,9 @@ class SuffixAimd {
 
   private:
     int window_tokens_ = k_suffix_aimd_init_tokens;
+    bool slow_start_ = false;
 };
+
 
 static_assert(std::is_trivially_copyable_v<SuffixAimd>);
 static_assert(!std::is_polymorphic_v<SuffixAimd>);
@@ -190,7 +204,8 @@ inline int lookup_wide_suffix(const SuffixIndex& suffix, const SuffixAimd& aimd,
         suffix.lookup_wide(out_tokens.first(static_cast<std::size_t>(probe_cap)));
     if (!m.is_strong_wide(base_win) || m.count < k_suffix_aimd_min_tokens) return 0;
     const int eff_win =
-        (!m.from_corpus && m.match_len >= 8 && m.count >= 32) ? fast_win : base_win;
+        (aimd.allows_fast() && !m.from_corpus && m.match_len >= 8 && m.count >= 32) ? fast_win
+                                                                                    : base_win;
     const int cap = std::min(probe_cap, std::min(max_tokens, eff_win));
     return std::min(m.count, cap);
 }

@@ -1,4 +1,5 @@
 #include "core/perf.h"
+#include "core/perf_spec.h"
 
 #include "core/log.h"
 
@@ -10,6 +11,27 @@
 
 namespace seppia::perf {
 namespace {
+
+constexpr int k_spec_sources = static_cast<int>(SpecSource::count);
+
+struct SpecSourceStats {
+    std::atomic<int> rounds[k_spec_sources]{};
+    std::atomic<int> proposed[k_spec_sources]{};
+    std::atomic<int> accepted[k_spec_sources]{};
+
+    void reset() noexcept {
+        for (int i = 0; i < k_spec_sources; ++i) {
+            rounds[i].store(0, std::memory_order_relaxed);
+            proposed[i].store(0, std::memory_order_relaxed);
+            accepted[i].store(0, std::memory_order_relaxed);
+        }
+    }
+};
+
+SpecSourceStats& spec_sources() noexcept {
+    static SpecSourceStats stats;
+    return stats;
+}
 
 constexpr double k_gib_bytes = 1024.0 * 1024.0 * 1024.0;
 
@@ -62,6 +84,7 @@ void State::reset() {
     prefill_gemm_pin.reset();
     sliding_l2_split.reset();
     moe_mma.reset();
+    spec_sources().reset();
     std::lock_guard<std::mutex> lk(notes_mu);
     notes.clear();
 }
@@ -69,8 +92,32 @@ void State::reset() {
 void State::reset_request() {
     decode_graph.reset_request();
     spec_graph.reset_request();
+    spec_sources().reset();
     std::lock_guard<std::mutex> lk(notes_mu);
     notes.clear();
+}
+
+void record_spec_source(SpecSource source, int proposed_tokens, int accepted_tokens) noexcept {
+    const auto i = static_cast<int>(source);
+    if (i < 0 || i >= k_spec_sources) return;
+    SpecSourceStats& s = spec_sources();
+    s.rounds[i].fetch_add(1, std::memory_order_relaxed);
+    s.proposed[i].fetch_add(proposed_tokens, std::memory_order_relaxed);
+    s.accepted[i].fetch_add(accepted_tokens, std::memory_order_relaxed);
+}
+
+std::string format_spec_sources() {
+    constexpr std::string_view k_names[k_spec_sources] = {"draft", "sfx", "host", "wide"};
+    const SpecSourceStats& s = spec_sources();
+    std::string out;
+    for (int i = 0; i < k_spec_sources; ++i) {
+        const int r = s.rounds[i].load(std::memory_order_relaxed);
+        if (r == 0) continue;
+        out += std::format("{}{}:{}/{}/{}", out.empty() ? "" : ",", k_names[i], r,
+                           s.accepted[i].load(std::memory_order_relaxed),
+                           s.proposed[i].load(std::memory_order_relaxed));
+    }
+    return out;
 }
 
 void State::note(const char* tag, const char* reason) {
@@ -107,6 +154,7 @@ std::string State::format_summary(const Summary& s) const {
                             static_cast<double>(s.vram_used_bytes) / k_gib_bytes,
                             static_cast<double>(s.vram_total_bytes) / k_gib_bytes);
     }
+    if (const std::string src = format_spec_sources(); !src.empty()) line += " spec_src=" + src;
     return line;
 }
 
