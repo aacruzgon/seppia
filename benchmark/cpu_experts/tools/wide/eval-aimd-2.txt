@@ -1,0 +1,10 @@
+current                    w14-r1  +0.0%  w14-r2  +0.0%  116-set  +0.0%  worst task   +0.0%  | comment  +0.0% const  +0.0% delete  +0.0% insert  +0.0% rename  +0.0%
+    worst: base64.py:comment +0.0%, base64.py:const +0.0%, base64.py:delete +0.0%, bisect.py:rename +0.0%, bisect.py:rename +0.0%
+count, all buckets         w14-r1  +8.3%  w14-r2  +8.1%  116-set  +8.4%  worst task   -5.3%  | comment  +8.7% const  +7.8% delete  +9.6% insert  +7.6% rename  +8.6%
+    worst: reprlib.py:rename -5.3%, bisect.py:const -4.1%, bisect.py:rename -4.1%, bisect.py:rename -4.1%, bisect.py:rename -4.1%
+count, 127 only            w14-r1  +9.0%  w14-r2  +8.8%  116-set  +9.1%  worst task   -5.3%  | comment  +8.8% const  +8.0% delete  +9.6% insert  +8.1% rename +10.7%
+    worst: reprlib.py:rename -5.3%, bisect.py:const -4.1%, json/encoder.py:insert -1.4%, glob.py:rename -2.3%, glob.py:rename -2.3%
+count gated by window>=16  w14-r1  +8.4%  w14-r2  +8.3%  116-set  +9.1%  worst task   +0.4%  | comment  +8.2% const  +7.7% delete  +9.9% insert  +7.7% rename +11.9%
+    worst: copy.py:rename +0.4%, bisect.py:const +2.3%, difflib.py:const +2.3%, getopt.py:rename +4.8%, getopt.py:rename +4.8%
+count gated, 127 only      w14-r1  +9.0%  w14-r2  +8.9%  116-set  +9.8%  worst task   +0.4%  | comment  +8.2% const  +8.0% delete  +9.9% insert  +7.7% rename +14.2%
+    worst: copy.py:rename +0.4%, bisect.py:const +2.3%, difflib.py:const +2.3%, glob.py:rename +5.7%, glob.py:rename +5.7%

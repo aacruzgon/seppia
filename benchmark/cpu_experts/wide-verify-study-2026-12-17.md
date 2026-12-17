@@ -120,3 +120,27 @@
 - The edits' wide verifies come from `lookup_wide_suffix` with the AIMD window and slow start, which does not reset on drafter rounds. So the SEPPIA_SUFFIX_WIDE_BY_COUNT knob was a no-op; see RESULTS-window14.md.
 - window14's new `spec_wide` timings confirm the miss-scaled cost model (147 / 217 / 310 / 395 ms for 15 / 31 / 63 / 127 tokens).
 - The rankings in §4 should be redone on the AIMD path.
+
+## 8. AIMD path (the one these edits use), validated on window14 (2026-12-17)
+
+- `widesim_aimd.py` replays `lookup_wide_suffix`, `SuffixAimd` with slow start, `WideVerifyPolicy` bucketing, the host-suffix probe and the probe-hit feedback.
+- Costs are window14's measured `spec_wide` (147 / 217 / 310 / 395 ms) and 37 ms per drafter round.
+- **Validation** against window14 base-r1, using the model's own saved outputs as truth:
+  - wide rounds by size match exactly on 11 of 18 tasks, and within 1–2 rounds on the rest;
+  - geomean 245.8 simulated against 244.8 tok/s measured; median per-task error 2.5%.
+
+| rule (AIMD path) | w14 outputs r1 / r2 | 116 synthetic | worst task |
+|---|---|---|---|
+| today | 0 | 0 | — |
+| keep the window, but only 63/127 buckets | −13.6% / −14.6% | −13.0% | −28% |
+| window floor 64 | +1.4% / +1.2% | +1.9% | −10% |
+| no slow start | −0.2% / −0.3% | +0.2% | −12% |
+| size by count (probe the full 127, round down to a bucket) | +8.3% / +8.1% | +8.4% | −5.3% |
+| **size by count only while the window is ≥ 16 (slow start still gates)** | **+8.4% / +8.3%** | **+9.1%** | **+0.4%** |
+| same, 127-token verifies only | +9.0% / +8.9% | +9.8% | +0.4% |
+
+**Candidate (agent/seppia-tune, after 1cac096, not built):**
+- `SuffixAimd::set_size_by_count` is set from `SEPPIA_SUFFIX_WIDE_BY_COUNT`.
+- `lookup_wide_suffix` then probes up to the full max and returns the continuation length.
+- This applies only while `allows_fast()`: a fully accepted probe opened the window to 16, and misses have not halved it below 16. So the slow start that keeps agent turns safe is unchanged.
+- Unit-tested in `tests/cpu/draft_suffix.cpp` (gate closed, open, closes again after a miss).
