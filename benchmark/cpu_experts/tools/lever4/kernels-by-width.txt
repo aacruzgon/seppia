@@ -1,0 +1,13 @@
+main stream 13 fill streams Counter({13: 3940, 34: 2820, 32: 820, 36: 180, 38: 100, 40: 20})
+per MoE layer call, mean us by verify width (calls with an s8tc up on the main stream):
+w   calls  up_hits up_pulled   down  collect   fill   publish->collect window
+2     1692     36.5      0.0    30.5    11.0    97.1    172.0
+3      492     42.7      0.0    38.0    55.7   155.8    289.3
+4       60     48.9      0.0     0.0    63.6   202.8    354.2
+5       12     57.0      0.0     0.0   120.0   200.9    459.8
+
+all kernels between the hits up-GEMM and collect, mean us per layer call by width:
+w2 (1692 calls): collect 11.0, moe_down_q8_multi_preq 30.5, quantize_q8_1_global 1.3, up_hits 36.5
+w3 (492 calls): collect 55.7, moe_down_q8_multi_preq 38.0, quantize_q8_1_global 1.3, up_hits 42.7
+w4 (60 calls): collect 63.6, moe_down_kquant_s8_sb_db 32.7, quantize_q8_mma_u4_rt 1.4, up_hits 48.9
+w5 (12 calls): collect 120.0, moe_down_kquant_s8_sb_db 37.1, quantize_q8_mma_u4_rt 1.4, up_hits 57.0
