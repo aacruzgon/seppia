@@ -279,6 +279,7 @@ Profile pick(const Facts& facts, Preset preset, const Overrides& overrides, cons
     if (po.moe_down_nvfp4) p.precision.paths.moe_down_nvfp4 = *po.moe_down_nvfp4;
     if (po.moe_down_mxfp8) p.precision.paths.moe_down_mxfp8 = *po.moe_down_mxfp8;
     if (po.moe_mma) p.precision.paths.moe_mma = *po.moe_mma;
+    if (po.moe_down_tc_min_m) p.precision.paths.moe_down_tc_min_m = *po.moe_down_tc_min_m;
     if (po.prefill_gemm) p.precision.paths.prefill_gemm = *po.prefill_gemm;
     if (po.sliding_prefill) p.precision.paths.sliding_prefill = *po.sliding_prefill;
     if (po.gates_router) p.precision.paths.gates_router = *po.gates_router;

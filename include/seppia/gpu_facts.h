@@ -56,6 +56,7 @@ struct Paths {
     GatesRouterPath gates_router = GatesRouterPath::non_coop;
     L2HintMode l2_hints = L2HintMode::off;
     PdlMode pdl = PdlMode::off;
+    int moe_down_tc_min_m = 2;
 
     constexpr bool operator==(const Paths&) const noexcept = default;
 };

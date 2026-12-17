@@ -33,6 +33,7 @@ constexpr kernels::moe::LaunchPolicy moe_policy(const gpu::Facts& facts,
             paths.moe_mma == gpu::MoeMmaPath::block_scaled_120a && facts.has_block_scaled_mma,
         .split_down_nvfp4 = paths.moe_down_nvfp4 == gpu::MoeDownPath::split_k,
         .split_down_mxfp8 = paths.moe_down_mxfp8 == gpu::MoeDownPath::split_k,
+        .down_tc_min_m = paths.moe_down_tc_min_m,
     };
 }
 
