@@ -2238,30 +2238,32 @@ __global__ void route_trace_kernel(const int32_t* __restrict__ top_idx, int toke
     }
 }
 
-__global__ void state_trace_kernel(const uint4* __restrict__ x, int tokens, int vec_per_row, int layer,
-                                   int layers, int slot, uint4* __restrict__ trace,
-                                   const uint32_t* __restrict__ counter, uint32_t cap_tokens) {
+__global__ void state_trace_kernel(const uint4* __restrict__ x, int tokens, int vec_per_tok,
+                                   int vec_per_slot, int layer, int layers, int slot, int slots,
+                                   uint4* __restrict__ trace, const uint32_t* __restrict__ counter,
+                                   uint32_t cap_tokens) {
     const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-    if (i >= tokens * vec_per_row) return;
-    const int tok = i / vec_per_row;
+    if (i >= tokens * vec_per_tok) return;
+    const int tok = i / vec_per_tok;
     const uint32_t pos = *counter + static_cast<uint32_t>(tok);
     if (pos >= cap_tokens) return;
-    const std::size_t row = (static_cast<std::size_t>(pos) * layers + layer) * 2 + slot;
-    trace[row * vec_per_row + (i - tok * vec_per_row)] = x[i];
+    const std::size_t row = (static_cast<std::size_t>(pos) * layers + layer) * slots + slot;
+    trace[row * vec_per_slot + (i - tok * vec_per_tok)] = x[i];
 }
 
 }  // namespace
 
-void state_trace(const __nv_bfloat16* x, int tokens, int hidden, int layer, int layers, int slot,
-                 uint16_t* trace, const uint32_t* counter, uint32_t cap_tokens, cudaStream_t stream) {
+void state_trace(const __nv_bfloat16* x, int tokens, int width, int hidden, int layer, int layers,
+                 int slot, int slots, uint16_t* trace, const uint32_t* counter, uint32_t cap_tokens,
+                 cudaStream_t stream) {
     SEPPIA_CHECK(x != nullptr && trace != nullptr && counter != nullptr && hidden % 8 == 0 &&
-                     slot >= 0 && slot < 2,
+                     width % hidden == 0 && slot >= 0 && slot + width / hidden <= slots,
                  "qwen4::state_trace: invalid input");
-    const int vec = hidden / 8;
+    const int vec = width / 8;
     const int n = tokens * vec;
     constexpr int k_threads = 256;
     state_trace_kernel<<<(n + k_threads - 1) / k_threads, k_threads, 0, stream>>>(
-        reinterpret_cast<const uint4*>(x), tokens, vec, layer, layers, slot,
+        reinterpret_cast<const uint4*>(x), tokens, vec, hidden / 8, layer, layers, slot, slots,
         reinterpret_cast<uint4*>(trace), counter, cap_tokens);
     CUDA_CHECK(cudaGetLastError());
 }

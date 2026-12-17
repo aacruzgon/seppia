@@ -1922,6 +1922,7 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
             auto pred = run_hc_mix(c, nlw.hc_mlp, hc_state, {}, nullptr, false, false, nullptr, 0,
                                    -1, pred_q8);
             trace_state(c, pred, layer_idx, 1);
+            if (state_->state_trace_slots > 2) trace_state(c, hc_state, layer_idx, 2);
             hc_q8_valid = false;
         }
     }
@@ -1930,7 +1931,8 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
 void Qwen4Runtime::trace_state(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> x, int layer,
                                int slot) const {
     const auto* counter = static_cast<const uint32_t*>(state_->route_trace.device_ptr());
-    kernels_q4::state_trace(x.data, x.rows, model_.hidden, layer, model_.num_layers, slot,
+    kernels_q4::state_trace(x.data, x.rows, x.cols, model_.hidden, layer, model_.num_layers, slot,
+                            state_->state_trace_slots,
                             static_cast<uint16_t*>(state_->state_trace.device_ptr()), counter,
                             state_->state_trace_cap, c.stream);
 }

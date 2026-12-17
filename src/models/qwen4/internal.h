@@ -458,6 +458,7 @@ struct State {
     std::vector<int32_t> route_trace_rounds;
     cuda::MappedHost state_trace;
     uint32_t state_trace_cap = 0;
+    int state_trace_slots = 2;
     std::string state_trace_path;
     nn::ExpertStream expert_stream;
     cuda::DeviceBuffer xs_dev_lists;
