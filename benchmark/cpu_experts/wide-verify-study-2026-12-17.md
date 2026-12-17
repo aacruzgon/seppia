@@ -113,3 +113,10 @@
 **Decision rule:**
 - Adopt the rule if the 18-task geometric mean improves by at least 3%, no task loses more than 10%, and decode/agent are within noise.
 - Use `spec_wide` to refit the cost model and rerun the simulator on the 116-task set.
+
+## 7. Correction after window14 (2026-12-17)
+
+- This setup never uses the tree-mode path simulated above. With this DFlash2 checkpoint, `supports_tree_mode()` is false.
+- The edits' wide verifies come from `lookup_wide_suffix` with the AIMD window and slow start, which does not reset on drafter rounds. So the SEPPIA_SUFFIX_WIDE_BY_COUNT knob was a no-op; see RESULTS-window14.md.
+- window14's new `spec_wide` timings confirm the miss-scaled cost model (147 / 217 / 310 / 395 ms for 15 / 31 / 63 / 127 tokens).
+- The rankings in §4 should be redone on the AIMD path.
