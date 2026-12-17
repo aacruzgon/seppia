@@ -74,6 +74,8 @@ class SuffixAimd {
     constexpr bool allows_fast() const noexcept {
         return !slow_start_ || window_tokens_ >= k_suffix_aimd_init_tokens;
     }
+    constexpr void set_size_by_count(bool enabled) noexcept { by_count_ = enabled; }
+    constexpr bool sizes_by_count() const noexcept { return by_count_ && allows_fast(); }
     constexpr void on_probe_hit() noexcept {
         window_tokens_ = std::max(window_tokens_, k_suffix_aimd_init_tokens);
     }
@@ -92,6 +94,7 @@ class SuffixAimd {
   private:
     int window_tokens_ = k_suffix_aimd_init_tokens;
     bool slow_start_ = false;
+    bool by_count_ = false;
 };
 
 
@@ -211,13 +214,15 @@ inline int lookup_wide_suffix(const SuffixIndex& suffix, const SuffixAimd& aimd,
                               std::span<int32_t> out_tokens, float temperature) noexcept {
     if (temperature > 0.0f || max_tokens < k_suffix_aimd_min_tokens) return 0;
     const int base_win = aimd.window_tokens();
+    const bool by_count = aimd.sizes_by_count();
     const int fast_win = std::min(max_tokens, std::max(base_win, 32));
-    const int probe_cap = static_cast<int>(
-        std::min<std::size_t>(out_tokens.size(), static_cast<std::size_t>(fast_win)));
+    const int probe_cap = static_cast<int>(std::min<std::size_t>(
+        out_tokens.size(), static_cast<std::size_t>(by_count ? max_tokens : fast_win)));
     if (probe_cap < k_suffix_aimd_min_tokens) return 0;
     const SuffixWideMatch m =
         suffix.lookup_wide(out_tokens.first(static_cast<std::size_t>(probe_cap)));
     if (!m.is_strong_wide(base_win) || m.count < k_suffix_aimd_min_tokens) return 0;
+    if (by_count) return std::min(m.count, probe_cap);
     const int eff_win =
         (aimd.allows_fast() && !m.from_corpus && m.match_len >= 8 && m.count >= 32) ? fast_win
                                                                                     : base_win;

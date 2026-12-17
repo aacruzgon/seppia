@@ -760,6 +760,24 @@ void test_suffix_aimd() {
     slow.set_slow_start(false);
     SEPPIA_TEST_EQ(slow.window_tokens(), draft::k_suffix_aimd_init_tokens);
     SEPPIA_TEST_CHECK(slow.allows_fast());
+
+    draft::SuffixAimd by_count;
+    by_count.set_slow_start(true);
+    by_count.set_size_by_count(true);
+    SEPPIA_TEST_CHECK(!by_count.sizes_by_count());
+    SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, by_count, draft::k_suffix_wide_max_tokens, out, 0.0f),
+                   draft::k_suffix_aimd_min_tokens);
+    by_count.on_probe_hit();
+    SEPPIA_TEST_CHECK(by_count.sizes_by_count());
+    SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, by_count, draft::k_suffix_wide_max_tokens, out, 0.0f),
+                   89);
+    SEPPIA_TEST_EQ(out[80], 9998);
+    SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, by_count, 24, out, 0.0f), 24);
+    by_count.on_round(63, 10);
+    SEPPIA_TEST_EQ(by_count.window_tokens(), draft::k_suffix_aimd_min_tokens);
+    SEPPIA_TEST_CHECK(!by_count.sizes_by_count());
+    SEPPIA_TEST_EQ(draft::lookup_wide_suffix(idx, by_count, draft::k_suffix_wide_max_tokens, out, 0.0f),
+                   draft::k_suffix_aimd_min_tokens);
 }
 
 void test_wide_buckets() {

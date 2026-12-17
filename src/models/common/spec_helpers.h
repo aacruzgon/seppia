@@ -538,6 +538,7 @@ class SuffixHybridMixin : public Base {
           wide_max_tokens_(draft::wide_max_tokens(settings.max_tokens_explicit,
                                                   settings.max_tokens)) {
         aimd_.set_slow_start(settings.suffix_slow_start.value_or(false));
+        aimd_.set_size_by_count(settings.suffix_wide_by_count.value_or(false));
         if (settings.suffix_corpus_path.has_value()) {
             suffix_.load_corpus(*settings.suffix_corpus_path);
         }
