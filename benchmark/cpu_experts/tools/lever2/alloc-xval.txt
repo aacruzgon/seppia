@@ -1,0 +1,12 @@
+alloc from route-trunk5 on route-trunk5.srtr: hit 0.8078
+alloc from df2v2-route on route-trunk5.srtr: hit 0.8057
+alloc from df2bv2-route on route-trunk5.srtr: hit 0.8059
+uniform 48 on route-trunk5.srtr: hit 0.8021
+alloc from route-trunk5 on df2v2-route.srtr: hit 0.7216
+alloc from df2v2-route on df2v2-route.srtr: hit 0.7251
+alloc from df2bv2-route on df2v2-route.srtr: hit 0.7243
+uniform 48 on df2v2-route.srtr: hit 0.7139
+alloc from route-trunk5 on df2bv2-route.srtr: hit 0.7458
+alloc from df2v2-route on df2bv2-route.srtr: hit 0.7477
+alloc from df2bv2-route on df2bv2-route.srtr: hit 0.7481
+uniform 48 on df2bv2-route.srtr: hit 0.7375

@@ -38,10 +38,10 @@ Estimates hold acceptance fixed unless stated, and give the gain if the lever is
 
 | # | lever | what it removes | prose | agent |
 |---|---|---|---|---|
-| 1a | **Better next-layer prediction at today's copy budget:** 1 prefetch per layer, no extra DRAM traffic (seppia-prefill idea 2). | Misses per layer from 1.32 (x, today) toward 1.10 (y) or 0.89 (oracle) (FILLS §9d) | Ceiling 8–14% (oracle, plain); +4–7% at y quality for x's cost | similar, scaled by misses per round |
+| 1a | **Better next-layer prediction at today's copy budget:** 1 prefetch per layer, no extra DRAM traffic (seppia-prefill idea 2; the **2a fold** measured 2026-12-17). | Misses per layer: x 1.260 → fold 1.073 → y 1.041 → oracle 0.847, 46 slots. The fold closes 45% of the x→oracle gap, ~7.3 fewer misses per token, with fixed gates (32 KB per layer) plus the existing router GEMV. Caveat: its copy window is only L+1's attention. | Fold: +3.5–6% plain before its own cost (~13 µs per layer); ceiling 8–14% (oracle) | similar, scaled by misses per round |
 | 1b | **Extra predicted copies** (draft-based, in idle PCIe) | Closed by seppia-prefill: extra copies take DRAM from fills and CPU experts in the verify window | ≤ +2% | ≤ +2% |
 | 1c | **Scheduling only** (copies already known, issued earlier or overlapped better) | Fill/GEMM overlap is done (3d21cce: +2–2.7% plain, ~+1% DFlash2). In 2+-miss layers the MoE window is at the host-DRAM bound. What is left: ~10 µs per layer of overlap ceiling in 1-pull layers, plus the unexplained 4–10 µs per layer the prefetch copy adds to attention (FILLS §8.2). | +1.5–3.5% | +1–3% |
-| 2 | **Higher expert hit rate:** more VRAM for the cache (regrow lending already returns slots), a smaller trunk or KV footprint, residency that favours experts drafted tokens route to. | Misses scale with (1 − hit rate). From ~70% to 80% removes a third of fills + CPU wait, about 1.6 ms per round. | +12% | +12–14% (also lowers c) |
+| 2 | **Higher expert hit rate** (measured offline, lever2/RESULTS.md) | OPT ceiling is −32 to −36% misses at 48 slots, but that is future knowledge (= 1a). Lossless policy changes: LFU decay per token (−6% DFlash2 greedy, −0.4% sampled) and per-layer slot counts (−2 to −3% cross-validated). VRAM: 1 slot/layer = 80 MiB = −1.6–1.7% misses; movable lossless VRAM ≈ 490–540 MiB (drafter codebooks to host, int4 drafter, pruned-unembed index). | policy +1–3%; VRAM +3–4% if the drafter and head keep their speed | same |
 | 3 | **Prose drafter acceptance:** prose's first position is accepted 0.57 of the time, agent's 0.70, code's 0.80 (window12 L-long). | Lifting prose to 0.70 at today's costs gives the policy about 2.2 tokens per round instead of 1.87. | +12–15% | (agent is already at 0.70) |
 | 4 | **Per-draft cost c** (measured, lever4/RESULTS.md) | Per extra token the MoE window grows 65–117 µs per layer. GPU expert kernels are only +7–14 µs of it (8–13% of c), and the up-GEMM margin is already about two resident experts' reads. The rest is misses (the same bytes as 1a/2). Acceptance-weighted residency gives no gain (offline, two traces). | kernels ≤ +2% | kernels ≤ +2–3%; the miss part belongs to lever 2 |
 | 5 | **Trunk act / mix / router / hc combine fusion** | 2.1 ms of mostly element-wise and launch-bound work per round. Halving it is −1 ms. | +7% | +5% |
@@ -59,7 +59,7 @@ Estimates hold acceptance fixed unless stated, and give the gain if the lever is
   |---|---|---|
   | next-layer prediction (1a) | −0.6 | −2.1 ms (oracle) |
   | scheduling remainder (1c) | −0.3 | −0.5 |
-  | hit rate (2) | −0.6 | −1.0 |
+  | hit rate (2): policy + movable VRAM | −0.6 | −1.0 |
   | act/mix fusion (5) | −1.0 | −1.0 |
   | host gaps (6) | −0.65 | −1.3 |
   | trunk GEMV (7) | −0.6 | −0.6 |

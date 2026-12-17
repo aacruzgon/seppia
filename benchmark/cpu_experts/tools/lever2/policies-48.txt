@@ -1,0 +1,50 @@
+route-trunk5.srtr  lfu S=48 F=3 decay=0.900 calls=23989 tokens/call=1.00 | misses/call 66.823 misses/token-layer 1.671 distinct/call 320.000 hit 0.7912 fills/call 33.231 cpu/call 33.592
+route-trunk5.srtr  lfu S=48 F=3 decay=0.950 calls=23989 tokens/call=1.00 | misses/call 64.963 misses/token-layer 1.624 distinct/call 320.000 hit 0.7970 fills/call 32.058 cpu/call 32.905
+route-trunk5.srtr  lfu S=48 F=3 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 63.341 misses/token-layer 1.584 distinct/call 320.000 hit 0.8021 fills/call 31.173 cpu/call 32.167
+route-trunk5.srtr  lfu S=48 F=3 decay=0.990 calls=23989 tokens/call=1.00 | misses/call 63.876 misses/token-layer 1.597 distinct/call 320.000 hit 0.8004 fills/call 31.658 cpu/call 32.218
+route-trunk5.srtr  lfu S=48 F=3 decay=0.995 calls=23989 tokens/call=1.00 | misses/call 65.492 misses/token-layer 1.637 distinct/call 320.000 hit 0.7953 fills/call 32.833 cpu/call 32.659
+route-trunk5.srtr  lfu S=48 F=3 decay=0.999 calls=23989 tokens/call=1.00 | misses/call 71.155 misses/token-layer 1.779 distinct/call 320.000 hit 0.7776 fills/call 36.615 cpu/call 34.540
+route-trunk5.srtr  lru S=48 F=3 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 75.911 misses/token-layer 1.898 distinct/call 320.000 hit 0.7628 fills/call 38.896 cpu/call 37.015
+route-trunk5.srtr  lfu-admit S=48 F=3 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 64.893 misses/token-layer 1.622 distinct/call 320.000 hit 0.7972 fills/call 20.498 cpu/call 44.395
+route-trunk5.srtr  lfu-admit S=48 F=3 decay=0.995 calls=23989 tokens/call=1.00 | misses/call 70.984 misses/token-layer 1.775 distinct/call 320.000 hit 0.7782 fills/call 6.982 cpu/call 64.002
+route-trunk5.srtr  lfu S=48 F=2 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 63.982 misses/token-layer 1.600 distinct/call 320.000 hit 0.8001 fills/call 26.997 cpu/call 36.985
+route-trunk5.srtr  opt S=48 F=2 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 43.811 misses/token-layer 1.095 distinct/call 320.000 hit 0.8631 fills/call 14.423 cpu/call 29.388
+route-trunk5.srtr  lfu S=48 F=4 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 63.137 misses/token-layer 1.578 distinct/call 320.000 hit 0.8027 fills/call 32.961 cpu/call 30.176
+route-trunk5.srtr  opt S=48 F=4 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 43.103 misses/token-layer 1.078 distinct/call 320.000 hit 0.8653 fills/call 15.279 cpu/call 27.823
+route-trunk5.srtr  opt S=48 F=3 decay=0.980 calls=23989 tokens/call=1.00 | misses/call 43.231 misses/token-layer 1.081 distinct/call 320.000 hit 0.8649 fills/call 15.100 cpu/call 28.131
+df2v2-route.srtr  lfu S=48 F=3 decay=0.900 calls=408 tokens/call=3.03 | misses/call 182.850 misses/token-layer 1.510 distinct/call 632.983 hit 0.7111 fills/call 71.181 cpu/call 111.669
+df2v2-route.srtr  lfu S=48 F=3 decay=0.950 calls=408 tokens/call=3.03 | misses/call 183.365 misses/token-layer 1.514 distinct/call 632.983 hit 0.7103 fills/call 71.478 cpu/call 111.887
+df2v2-route.srtr  lfu S=48 F=3 decay=0.980 calls=408 tokens/call=3.03 | misses/call 192.819 misses/token-layer 1.593 distinct/call 632.983 hit 0.6954 fills/call 75.311 cpu/call 117.507
+df2v2-route.srtr  lfu S=48 F=3 decay=0.990 calls=408 tokens/call=3.03 | misses/call 205.833 misses/token-layer 1.700 distinct/call 632.983 hit 0.6748 fills/call 80.787 cpu/call 125.047
+df2v2-route.srtr  lfu S=48 F=3 decay=0.995 calls=408 tokens/call=3.03 | misses/call 217.037 misses/token-layer 1.793 distinct/call 632.983 hit 0.6571 fills/call 85.343 cpu/call 131.694
+df2v2-route.srtr  lfu S=48 F=3 decay=0.999 calls=408 tokens/call=3.03 | misses/call 229.194 misses/token-layer 1.893 distinct/call 632.983 hit 0.6379 fills/call 89.706 cpu/call 139.488
+df2v2-route.srtr  lru S=48 F=3 decay=0.980 calls=408 tokens/call=3.03 | misses/call 195.311 misses/token-layer 1.613 distinct/call 632.983 hit 0.6914 fills/call 74.860 cpu/call 120.451
+df2v2-route.srtr  lfu-admit S=48 F=3 decay=0.980 calls=408 tokens/call=3.03 | misses/call 205.478 misses/token-layer 1.697 distinct/call 632.983 hit 0.6754 fills/call 34.125 cpu/call 171.353
+df2v2-route.srtr  lfu-admit S=48 F=3 decay=0.995 calls=408 tokens/call=3.03 | misses/call 247.103 misses/token-layer 2.041 distinct/call 632.983 hit 0.6096 fills/call 21.370 cpu/call 225.733
+df2v2-route.srtr  lfu S=48 F=2 decay=0.980 calls=408 tokens/call=3.03 | misses/call 201.034 misses/token-layer 1.660 distinct/call 632.983 hit 0.6824 fills/call 56.522 cpu/call 144.512
+df2v2-route.srtr  opt S=48 F=2 decay=0.980 calls=408 tokens/call=3.03 | misses/call 136.373 misses/token-layer 1.126 distinct/call 632.983 hit 0.7846 fills/call 38.527 cpu/call 97.846
+df2v2-route.srtr  lfu S=48 F=4 decay=0.980 calls=408 tokens/call=3.03 | misses/call 188.909 misses/token-layer 1.560 distinct/call 632.983 hit 0.7016 fills/call 89.801 cpu/call 99.108
+df2v2-route.srtr  opt S=48 F=4 decay=0.980 calls=408 tokens/call=3.03 | misses/call 117.333 misses/token-layer 0.969 distinct/call 632.983 hit 0.8146 fills/call 49.189 cpu/call 68.145
+df2v2-route.srtr  opt S=48 F=3 decay=0.980 calls=408 tokens/call=3.03 | misses/call 122.922 misses/token-layer 1.015 distinct/call 632.983 hit 0.8058 fills/call 45.299 cpu/call 77.623
+df2bv2-route.srtr  lfu S=48 F=3 decay=0.900 calls=1785 tokens/call=2.87 | misses/call 168.206 misses/token-layer 1.467 distinct/call 628.621 hit 0.7324 fills/call 69.514 cpu/call 98.692
+df2bv2-route.srtr  lfu S=48 F=3 decay=0.950 calls=1785 tokens/call=2.87 | misses/call 165.122 misses/token-layer 1.440 distinct/call 628.621 hit 0.7373 fills/call 68.360 cpu/call 96.761
+df2bv2-route.srtr  lfu S=48 F=3 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 165.618 misses/token-layer 1.445 distinct/call 628.621 hit 0.7365 fills/call 68.418 cpu/call 97.201
+df2bv2-route.srtr  lfu S=48 F=3 decay=0.990 calls=1785 tokens/call=2.87 | misses/call 169.996 misses/token-layer 1.483 distinct/call 628.621 hit 0.7296 fills/call 70.070 cpu/call 99.925
+df2bv2-route.srtr  lfu S=48 F=3 decay=0.995 calls=1785 tokens/call=2.87 | misses/call 179.546 misses/token-layer 1.566 distinct/call 628.621 hit 0.7144 fills/call 73.546 cpu/call 105.999
+df2bv2-route.srtr  lfu S=48 F=3 decay=0.999 calls=1785 tokens/call=2.87 | misses/call 206.418 misses/token-layer 1.801 distinct/call 628.621 hit 0.6716 fills/call 83.973 cpu/call 122.445
+df2bv2-route.srtr  lru S=48 F=3 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 182.757 misses/token-layer 1.594 distinct/call 628.621 hit 0.7093 fills/call 74.348 cpu/call 108.409
+df2bv2-route.srtr  lfu-admit S=48 F=3 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 175.714 misses/token-layer 1.533 distinct/call 628.621 hit 0.7205 fills/call 26.658 cpu/call 149.057
+df2bv2-route.srtr  lfu-admit S=48 F=3 decay=0.995 calls=1785 tokens/call=2.87 | misses/call 203.249 misses/token-layer 1.773 distinct/call 628.621 hit 0.6767 fills/call 10.785 cpu/call 192.464
+df2bv2-route.srtr  lfu S=48 F=2 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 169.763 misses/token-layer 1.481 distinct/call 628.621 hit 0.7299 fills/call 51.738 cpu/call 118.025
+df2bv2-route.srtr  opt S=48 F=2 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 116.733 misses/token-layer 1.018 distinct/call 628.621 hit 0.8143 fills/call 36.117 cpu/call 80.616
+df2bv2-route.srtr  lfu S=48 F=4 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 163.199 misses/token-layer 1.424 distinct/call 628.621 hit 0.7404 fills/call 81.157 cpu/call 82.041
+df2bv2-route.srtr  opt S=48 F=4 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 105.417 misses/token-layer 0.920 distinct/call 628.621 hit 0.8323 fills/call 45.843 cpu/call 59.574
+df2bv2-route.srtr  opt S=48 F=3 decay=0.980 calls=1785 tokens/call=2.87 | misses/call 108.878 misses/token-layer 0.950 distinct/call 628.621 hit 0.8268 fills/call 42.440 cpu/call 66.438
+per-token df2v2-route.srtr decay=0.970 | misses/call 181.461 hit 0.7133
+per-token df2v2-route.srtr decay=0.980 | misses/call 181.081 hit 0.7139
+per-token df2v2-route.srtr decay=0.985 | misses/call 181.723 hit 0.7129
+per-token df2v2-route.srtr decay=0.990 | misses/call 184.868 hit 0.7079
+per-token df2bv2-route.srtr decay=0.970 | misses/call 166.707 hit 0.7348
+per-token df2bv2-route.srtr decay=0.980 | misses/call 165.004 hit 0.7375
+per-token df2bv2-route.srtr decay=0.985 | misses/call 164.359 hit 0.7385
+per-token df2bv2-route.srtr decay=0.990 | misses/call 164.455 hit 0.7384
