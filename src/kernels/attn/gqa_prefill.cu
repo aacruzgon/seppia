@@ -1549,17 +1549,27 @@ struct UnpackScratchView {
     std::size_t bytes = 0;
 };
 
+struct UnpackScratchStore {
+    std::mutex mu;
+    std::array<cuda::DeviceBuffer, k_max_cuda_devices> bufs;
+};
+
+UnpackScratchStore& unpack_scratch_store() {
+    static UnpackScratchStore store;
+    return store;
+}
+
 UnpackScratchView seal_unpack_scratch_ex(std::size_t min_bytes, std::size_t want_bytes,
                                          cudaStream_t stream) {
-    static std::mutex mu;
-    static std::array<cuda::DeviceBuffer, k_max_cuda_devices> bufs;
+    UnpackScratchStore& store = unpack_scratch_store();
+    auto& bufs = store.bufs;
 
     int dev = 0;
     CUDA_CHECK(cudaGetDevice(&dev));
     if (dev < 0 || dev >= static_cast<int>(bufs.size())) return {};
     const auto d = static_cast<std::size_t>(dev);
 
-    std::lock_guard<std::mutex> lock(mu);
+    std::lock_guard<std::mutex> lock(store.mu);
     const std::size_t cur_cap = bufs[d].bytes();
     if (bufs[d] && cur_cap >= want_bytes) return {bufs[d].data(), cur_cap};
 
@@ -1965,6 +1975,20 @@ std::size_t gqa_prefill_scratch_bytes(kv::Format format, int kv_len,
     }
     return std::size_t{2} * static_cast<std::size_t>(kv_len) *
            static_cast<std::size_t>(shape.kv_heads) * k_gqa_head_dim * sizeof(uint16_t);
+}
+
+std::size_t gqa_prefill_release_scratch(Stream stream) {
+    UnpackScratchStore& store = unpack_scratch_store();
+    int dev = 0;
+    CUDA_CHECK(cudaGetDevice(&dev));
+    if (dev < 0 || dev >= static_cast<int>(store.bufs.size())) return 0;
+    std::lock_guard<std::mutex> lock(store.mu);
+    cuda::DeviceBuffer& buf = store.bufs[static_cast<std::size_t>(dev)];
+    if (!buf) return 0;
+    const std::size_t bytes = buf.bytes();
+    cuda::sync_setup(static_cast<cudaStream_t>(stream));
+    buf.reset();
+    return bytes;
 }
 
 void gqa_prefill(const GqaPrefill& args, Stream stream) {
