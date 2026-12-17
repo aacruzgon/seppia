@@ -275,6 +275,9 @@ class LiveEngine final : public Engine {
             if (!draft_settings.suffix_slow_start.has_value()) {
                 draft_settings.suffix_slow_start = true;
             }
+            if (!draft_settings.suffix_wide_by_count.has_value()) {
+                draft_settings.suffix_wide_by_count = true;
+            }
         }
         if (drafter_kind != draft::Kind::none) {
             log::progress("load", "done=0 total=0 label=" +
