@@ -1691,6 +1691,7 @@ void Qwen4Runtime::setup_lending() {
     }
     sc.heap.grow(sc.full_bytes);
     if (ring) state_->expert_stream.map_aliased(chunks, next);
+    state_->lend_chunks.resize(next);
     weights_->moe_cache_max_slots = weights_->moe_cache_cap_slots;
     if (decode_slots > weights_->moe_cache_live_slots) {
         weights_->resize_tables(decode_slots, stream_.get());
