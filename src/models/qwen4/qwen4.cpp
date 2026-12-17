@@ -1724,6 +1724,9 @@ bool Qwen4Runtime::remap_lent_chunks() {
     for (const LendChunk& lc : state_->lend_chunks) {
         MoeCachePlane& mp = weights_->moe_cache_planes[lc.plane];
         if (mp.heap.offset_of(lc.handle) != k_absent) continue;
+        const bool alive = state_->prefill_scratch.heap.offset_of(lc.handle) != k_absent ||
+                           (state_->expert_stream && state_->expert_stream.aliases(lc.handle));
+        if (!alive) continue;
         try {
             mp.heap.map_alias(lc.handle, lc.bytes);
         } catch (const std::exception& e) {
@@ -1734,11 +1737,35 @@ bool Qwen4Runtime::remap_lent_chunks() {
     }
     if (remapped == 0) return false;
     int prefill_slots = weights_->moe_cache_cap_slots;
+    int want = state_->lend_decode_slots;
+    std::vector<bool> lent_plane(weights_->moe_cache_planes.size(), false);
     for (const LendChunk& lc : state_->lend_chunks) {
         const MoeCachePlane& mp = weights_->moe_cache_planes[lc.plane];
         const std::size_t off = mp.heap.offset_of(lc.handle);
         if (off == k_absent || mp.stride_bytes == 0) continue;
+        lent_plane[lc.plane] = true;
         prefill_slots = std::min(prefill_slots, static_cast<int>(off / mp.stride_bytes));
+        want = std::min(want, static_cast<int>(mp.heap.mapped_bytes() / mp.stride_bytes));
+    }
+    std::size_t top_up = 0;
+    for (std::size_t p = 0; p < weights_->moe_cache_planes.size(); ++p) {
+        const MoeCachePlane& mp = weights_->moe_cache_planes[p];
+        if (!lent_plane[p]) top_up += heap_grow_delta(mp.heap, static_cast<std::size_t>(want) * mp.stride_bytes);
+    }
+    if (top_up > 0) {
+        std::size_t free_bytes = 0;
+        std::size_t total_bytes = 0;
+        CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+        if (free_bytes >= top_up + k_kv_grow_headroom_bytes) {
+            try {
+                for (std::size_t p = 0; p < weights_->moe_cache_planes.size(); ++p) {
+                    MoeCachePlane& mp = weights_->moe_cache_planes[p];
+                    if (!lent_plane[p]) mp.heap.grow(static_cast<std::size_t>(want) * mp.stride_bytes);
+                }
+            } catch (const std::exception& e) {
+                perf::state().note("prefill_lend", e.what());
+            }
+        }
     }
     const int decode_slots = mapped_cache_slots();
     state_->lend_prefill_slots = std::min(prefill_slots, decode_slots);

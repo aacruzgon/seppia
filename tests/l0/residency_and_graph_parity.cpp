@@ -91,6 +91,9 @@ void verify_vmm_alias_remap(const GpuContext& ctx) {
     const unsigned long long h = owner.grow_shared(2 * gran, shared_bytes);
     SEPPIA_TEST_CHECK(h != 0);
     SEPPIA_TEST_EQ(owner.offset_of(h), gran);
+    std::size_t lone_bytes = 0;
+    const unsigned long long lone = owner.grow_shared(2 * gran + shared_bytes, lone_bytes);
+    SEPPIA_TEST_CHECK(lone != 0 && lone != h);
 
     cuda::Heap alias;
     alias.reserve(16 * k_mib);
@@ -106,6 +109,8 @@ void verify_vmm_alias_remap(const GpuContext& ctx) {
 
     owner.shrink(gran);
     SEPPIA_TEST_EQ(owner.offset_of(h), k_absent);
+    SEPPIA_TEST_EQ(owner.offset_of(lone), k_absent);
+    SEPPIA_TEST_EQ(alias.offset_of(lone), k_absent);
     std::vector<uint32_t> got(words, 0u);
     CUDA_CHECK(cudaMemcpyAsync(got.data(), alias.base(), shared_bytes, cudaMemcpyDeviceToHost,
                                ctx.stream.get()));
