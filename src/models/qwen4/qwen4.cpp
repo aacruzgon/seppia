@@ -532,6 +532,13 @@ void Qwen4Runtime::init_cpu_experts() {
             state_->cpu_pf_q8 = cuda::DeviceBuffer(kernels::dense::q8_1_scratch_bytes());
             state_->cpu_pf_q8.zero_async(stream_.get());
         }
+        if (cfg_.cpu_expert_prefetch_source == 3 || cfg_.cpu_expert_prefetch_source == 4) {
+            state_->cpu_pf_arena = cuda::DeviceBuffer(math::align_up(
+                static_cast<std::size_t>(kernels::moe::handoff::k_max_tokens) *
+                    static_cast<std::size_t>(model_.hidden) * sizeof(__nv_bfloat16),
+                std::size_t{256}));
+            load_fold_gates();
+        }
     }
     cuda::sync_setup(stream_.get());
     state_->cpu_pool = std::make_unique<kernels::cpu::Pool>(
@@ -565,6 +572,28 @@ void Qwen4Runtime::init_cpu_experts() {
                   state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers,
                   ch.gpu_fills, ch.prefetch, lfu_lambda > 0.0f ? "decayed-LFU" : "LRU");
     log::info(msg);
+}
+
+void Qwen4Runtime::load_fold_gates() {
+    const std::string path = env::str("SEPPIA_CPU_EXPERT_PREFETCH_FOLD_GATES");
+    if (path.empty()) {
+        perf::state().note("fold_gates_default", "fold prefetch: no gate file, all gates 0.5");
+        return;
+    }
+    const int hc_count = model_.hc_count > 0 ? model_.hc_count : k_hc_count;
+    const std::size_t width = static_cast<std::size_t>(hc_count) * static_cast<std::size_t>(model_.hidden);
+    const std::size_t count = static_cast<std::size_t>(model_.num_layers) * width;
+    const std::vector<std::byte> blob = os::read_file(path);
+    uint32_t hdr[3] = {};
+    if (blob.size() == sizeof(hdr) + count * sizeof(float)) std::memcpy(hdr, blob.data(), sizeof(hdr));
+    if (hdr[0] != 0x54414746u || hdr[1] != static_cast<uint32_t>(model_.num_layers) ||
+        hdr[2] != static_cast<uint32_t>(width)) {
+        throw std::runtime_error("SEPPIA_CPU_EXPERT_PREFETCH_FOLD_GATES: bad header or size in " + path);
+    }
+    state_->cpu_pf_fold_gates = cuda::DeviceBuffer(count * sizeof(float));
+    CUDA_CHECK(cudaMemcpyAsync(state_->cpu_pf_fold_gates.data(), blob.data() + sizeof(hdr),
+                               count * sizeof(float), cudaMemcpyHostToDevice, stream_.get()));
+    cuda::sync_setup(stream_.get());
 }
 
 void Qwen4Runtime::dump_route_trace() const noexcept {

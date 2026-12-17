@@ -454,6 +454,7 @@ struct State {
     cuda::Event cpu_pf_done;
     cuda::Event cpu_pf_decided;
     cuda::DeviceBuffer cpu_pf_arena;
+    cuda::DeviceBuffer cpu_pf_fold_gates;
     cuda::DeviceBuffer cpu_pf_q8;
     int cpu_pf_layer = -1;
     int pf_barrier_layer = -1;
@@ -535,6 +536,9 @@ class Qwen4Runtime final : public ModelRuntime {
     void dump_state_trace() const noexcept;
     void prefetch_from_attn_input(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
                                   nn::Tensor<const __nv_bfloat16> x) const;
+    void prefetch_from_fold(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
+                            nn::Tensor<const __nv_bfloat16> hc_state) const;
+    void load_fold_gates();
     void prefetch_from_state(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
                              nn::Tensor<const __nv_bfloat16> hc_state) const;
     void prefetch_routed(const LayerWeights& lw, int layer_idx,

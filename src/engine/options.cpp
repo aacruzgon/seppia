@@ -142,7 +142,9 @@ int parse_prefetch_source(std::string_view key, std::string_view spec) {
     if (lower == "moe" || lower == "0") return 0;
     if (lower == "attn" || lower == "1") return 1;
     if (lower == "state" || lower == "2") return 2;
-    parse::fail(key, spec, "expected moe, attn or state");
+    if (lower == "fold" || lower == "3") return 3;
+    if (lower == "moe+fold" || lower == "4") return 4;
+    parse::fail(key, spec, "expected moe, attn, state, fold or moe+fold");
 }
 
 int parse_expert_fills(std::string_view key, std::string_view spec) {

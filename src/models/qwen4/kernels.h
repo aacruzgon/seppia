@@ -24,6 +24,10 @@ void state_trace(const __nv_bfloat16* x, int tokens, int hidden, int layer, int 
 void broadcast_hc_init(const __nv_bfloat16* embed, __nv_bfloat16* hc_state, int tokens, int hidden,
                        int hc_count, cudaStream_t stream);
 
+void hc_fold_mix(const __nv_bfloat16* hc_state, const float* norm_w, const float* gate,
+                 __nv_bfloat16* out, int tokens, int groups, int group_dim, float eps,
+                 cudaStream_t stream);
+
 bool grouped_rms_norm_bf16(const __nv_bfloat16* x, const float* w, __nv_bfloat16* out, int tokens,
                            int groups, int group_dim, float eps, cudaStream_t stream,
                            int32_t* q8_qs = nullptr, float* q8_ds = nullptr);

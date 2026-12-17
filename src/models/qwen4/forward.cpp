@@ -1666,7 +1666,8 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                     : nullptr;
             const bool prefetch_next = next_lw != nullptr && next_lw->moe.cache.active() &&
                                        moe_layer + 1 != state_->pf_barrier_layer &&
-                                       cfg_.cpu_expert_prefetch_source == 0;
+                                       (cfg_.cpu_expert_prefetch_source == 0 ||
+                                        cfg_.cpu_expert_prefetch_source == 4);
             if (prefetch_next) {
                 const cudaStream_t ps = state_->cpu_pf_stream.get();
                 state_->cpu_pf_fork.record(main_stream);
@@ -1881,6 +1882,9 @@ void Qwen4Runtime::run_layer(nn::Ctx& c, int layer_idx, nn::Tensor<__nv_bfloat16
                                   lw.moe.cache.active() &&
                                   tokens <= kernels::moe::handoff::k_max_tokens;
         if (prefetch_own && pf_source == 2) prefetch_from_state(c, lw, layer_idx, hc_state);
+        if (prefetch_own && (pf_source == 3 || pf_source == 4)) {
+            prefetch_from_fold(c, lw, layer_idx, hc_state);
+        }
         bool x_q8_ready = false;
         auto x = run_hc_mix(c, lw.hc_attn, hc_state,
                             hc_norm_valid ? nn::Tensor<const __nv_bfloat16>(hc_norm)
@@ -1962,6 +1966,25 @@ void Qwen4Runtime::prefetch_from_state(nn::Ctx& c, const LayerWeights& lw, int l
     bool x_q8_ready = false;
     auto x = run_hc_mix(pc, lw.hc_mlp, hc_state, {}, inj.data, false, false, nullptr, 0, -1,
                         x_q8_ready);
+    prefetch_routed(lw, layer_idx, x);
+}
+
+void Qwen4Runtime::prefetch_from_fold(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
+                                      nn::Tensor<const __nv_bfloat16> hc_state) const {
+    const cudaStream_t ps = state_->cpu_pf_stream.get();
+    state_->cpu_pf_fork.record(c.stream);
+    state_->cpu_pf_fork.wait(ps);
+    const int hc_count = model_.hc_count > 0 ? model_.hc_count : k_hc_count;
+    nn::Ctx pc = nn::Ctx::over(state_->cpu_pf_arena.data(), state_->cpu_pf_arena.bytes(), ps);
+    auto x = pc.alloc<__nv_bfloat16>(hc_state.rows, model_.hidden);
+    const float* gates =
+        state_->cpu_pf_fold_gates.data() != nullptr
+            ? static_cast<const float*>(state_->cpu_pf_fold_gates.data()) +
+                  static_cast<std::size_t>(layer_idx) * static_cast<std::size_t>(hc_count) *
+                      static_cast<std::size_t>(model_.hidden)
+            : nullptr;
+    kernels_q4::hc_fold_mix(hc_state.data, lw.hc_mlp.norm, gates, x.data, hc_state.rows, hc_count,
+                            model_.hidden, model_.rms_norm_eps, ps);
     prefetch_routed(lw, layer_idx, x);
 }
 

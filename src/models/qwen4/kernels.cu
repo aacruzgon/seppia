@@ -242,6 +242,42 @@ grouped_rms_norm_bf16_vec8_kernel(const Bf16x8* x, const float4* __restrict__ w,
     seppia::kernels::pdl_trigger();
 }
 
+constexpr int k_max_fold_groups = 8;
+
+__global__ void __launch_bounds__(k_threads)
+hc_fold_mix_kernel(const __nv_bfloat16* __restrict__ x, const float* __restrict__ norm_w,
+                   const float* __restrict__ gate, __nv_bfloat16* __restrict__ out, int groups,
+                   int group_dim, float eps) {
+    __shared__ float smem[k_threads >> 5];
+    const std::size_t row = static_cast<std::size_t>(blockIdx.x) * groups * group_dim;
+    float inv[k_max_fold_groups];
+#pragma unroll
+    for (int g = 0; g < k_max_fold_groups; ++g) {
+        inv[g] = 0.0f;
+        if (g < groups) {
+            float ss = 0.0f;
+            for (int d = static_cast<int>(threadIdx.x); d < group_dim; d += k_threads) {
+                const float v = __bfloat162float(x[row + static_cast<std::size_t>(g) * group_dim + d]);
+                ss = fmaf(v, v, ss);
+            }
+            inv[g] = rsqrtf(block_reduce_sum(ss, smem) / static_cast<float>(group_dim) + eps);
+        }
+    }
+    const float scale = 1.0f / static_cast<float>(groups);
+    for (int d = static_cast<int>(threadIdx.x); d < group_dim; d += k_threads) {
+        float acc = 0.0f;
+#pragma unroll
+        for (int g = 0; g < k_max_fold_groups; ++g) {
+            if (g < groups) {
+                const std::size_t e = static_cast<std::size_t>(g) * group_dim + d;
+                const float gw = gate != nullptr ? gate[e] : 0.5f;
+                acc = fmaf(__bfloat162float(x[row + e]) * inv[g], norm_w[e] * gw, acc);
+            }
+        }
+        out[static_cast<std::size_t>(blockIdx.x) * group_dim + d] = __float2bfloat16_rn(acc * scale);
+    }
+}
+
 __global__ void __launch_bounds__(k_threads)
 grouped_rms_norm_bf16_kernel(const __nv_bfloat16* x, const float* __restrict__ w,
                              __nv_bfloat16* out, int groups, int group_dim,
@@ -1469,6 +1505,17 @@ void broadcast_hc_init(const __nv_bfloat16* embed, __nv_bfloat16* hc_state, int 
             broadcast_hc_init_kernel<__nv_bfloat16>, dim3(grid), dim3(k_threads), 0, stream,
             use_pdl, embed, hc_state, tokens, hidden, hc_count));
     }
+}
+
+void hc_fold_mix(const __nv_bfloat16* hc_state, const float* norm_w, const float* gate,
+                 __nv_bfloat16* out, int tokens, int groups, int group_dim, float eps,
+                 cudaStream_t stream) {
+    SEPPIA_CHECK(tokens > 0 && groups > 0 && groups <= k_max_fold_groups && group_dim > 0 &&
+                     hc_state != nullptr && norm_w != nullptr && out != nullptr,
+                 "qwen4::hc_fold_mix: invalid input");
+    hc_fold_mix_kernel<<<static_cast<unsigned>(tokens), k_threads, 0, stream>>>(
+        hc_state, norm_w, gate, out, groups, group_dim, eps);
+    CUDA_CHECK(cudaGetLastError());
 }
 
 bool grouped_rms_norm_bf16(const __nv_bfloat16* x, const float* w, __nv_bfloat16* out, int tokens,
