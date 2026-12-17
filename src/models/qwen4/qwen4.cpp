@@ -263,14 +263,21 @@ Qwen4Runtime::Qwen4Runtime(const RuntimeConfig& cfg, edit::Plan edit_plan)
     state_->route_trace_path = env::str("SEPPIA_ROUTE_TRACE");
     if (!state_->route_trace_path.empty()) {
         constexpr uint32_t k_trace_tokens = 200000;
-        auto mapped = cuda::try_map(k_route_trace_header_bytes +
-                                    static_cast<std::size_t>(k_trace_tokens) *
-                                        static_cast<std::size_t>(model_.num_layers) *
-                                        static_cast<std::size_t>(model_.top_k));
+        constexpr uint32_t k_trace_calls = 200000;
+        const std::size_t widths_off =
+            (k_route_trace_header_bytes + static_cast<std::size_t>(k_trace_tokens) *
+                                              static_cast<std::size_t>(model_.num_layers) *
+                                              static_cast<std::size_t>(model_.top_k) +
+             std::size_t{255}) &
+            ~std::size_t{255};
+        auto mapped = cuda::try_map(widths_off + std::size_t{k_trace_calls} * sizeof(uint32_t));
         if (mapped.has_value()) {
             std::memset(mapped->data(), 0, k_route_trace_header_bytes);
             state_->route_trace = std::move(*mapped);
             state_->route_trace_cap = k_trace_tokens;
+            state_->route_trace_cap_calls = k_trace_calls;
+            state_->route_trace_widths_off = widths_off;
+            state_->route_trace_rounds.reserve(std::size_t{1} << 20);
         } else {
             perf::state().note("route_trace_off", "SEPPIA_ROUTE_TRACE: not enough host RAM to pin");
         }
@@ -556,11 +563,36 @@ void Qwen4Runtime::dump_route_trace() const noexcept {
                                                 static_cast<std::size_t>(model_.num_layers) *
                                                 static_cast<std::size_t>(model_.top_k),
                 1, f);
+    const uint32_t calls = std::min(std::atomic_ref(base[1]).load(std::memory_order_acquire),
+                                    state_->route_trace_cap_calls);
+    std::fwrite(&calls, sizeof(calls), 1, f);
+    std::fwrite(static_cast<const std::byte*>(state_->route_trace.data()) +
+                    state_->route_trace_widths_off,
+                static_cast<std::size_t>(calls) * sizeof(uint32_t), 1, f);
+    const auto rounds_words = static_cast<uint32_t>(state_->route_trace_rounds.size());
+    std::fwrite(&rounds_words, sizeof(rounds_words), 1, f);
+    std::fwrite(state_->route_trace_rounds.data(),
+                static_cast<std::size_t>(rounds_words) * sizeof(int32_t), 1, f);
     std::fclose(f);
     char msg[160];
     std::snprintf(msg, sizeof(msg), "qwen4: route trace %u tokens -> %s", tokens,
                   state_->route_trace_path.c_str());
     log::info(msg);
+}
+
+void Qwen4Runtime::note_trace_round(int mode, int rows, int accepted, int32_t next_tok,
+                                    int round_pos, std::span<const int32_t> tokens) {
+    auto* base = static_cast<uint32_t*>(state_->route_trace.data());
+    auto& log = state_->route_trace_rounds;
+    log.push_back(static_cast<int32_t>(std::atomic_ref(base[1]).load(std::memory_order_acquire)));
+    log.push_back(static_cast<int32_t>(std::atomic_ref(base[0]).load(std::memory_order_acquire)));
+    log.push_back(round_pos);
+    log.push_back(mode);
+    log.push_back(rows);
+    log.push_back(accepted);
+    log.push_back(next_tok);
+    log.push_back(static_cast<int32_t>(tokens.size()));
+    log.insert(log.end(), tokens.begin(), tokens.end());
 }
 
 draft::SharedWeights Qwen4Runtime::shared_drafter_weights() const noexcept {

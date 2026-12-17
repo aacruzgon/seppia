@@ -791,6 +791,14 @@ SpecStats Qwen4Runtime::run_spec_decode(
             committed[static_cast<std::size_t>(i)] = batch_tokens[static_cast<std::size_t>(i + 1)];
         }
         committed[static_cast<std::size_t>(accepted)] = next_tok;
+        if (state_->route_trace_cap > 0) {
+            const int trace_rows = is_tree ? k_max_decode_m : k_draft + 1;
+            const int trace_known = is_tree ? accepted + 1 : k_draft + 1;
+            note_trace_round(is_wide ? 1 : (is_tree ? 2 : 0), trace_rows, accepted, next_tok,
+                             round_pos,
+                             std::span<const int32_t>(batch_tokens.data(),
+                                                      static_cast<std::size_t>(trace_known)));
+        }
 
         const int raw_round_len = accepted + 1;
         int round_len = raw_round_len;

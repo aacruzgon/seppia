@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -20,6 +21,7 @@
 #include "core/graph.h"
 #include "core/heap.h"
 #include "core/memory.h"
+#include "core/stream.h"
 #include "nn/linear.h"
 #include "nn/mlp.h"
 #include "nn/norm.h"
@@ -405,6 +407,10 @@ class DFlash2 final : public draft::Drafter {
                       float temperature, uint64_t seed, Stream stream);
     void ensure_graph(Stream stream);
     void ensure_tree_graph(Stream stream);
+    void init_draft_trace();
+    void trace_draft(Stream stream);
+    void flush_draft_trace();
+    void dump_draft_trace() const noexcept;
 
     Config cfg_{};
     gpu::Facts facts_{};
@@ -498,6 +504,13 @@ class DFlash2 final : public draft::Drafter {
 
     cuda::DeviceBuffer compact_q4_buf_;
     int compact_q4_vocab_ = 0;
+
+    std::string trace_path_;
+    cuda::MappedHost trace_host_{};
+    cuda::Event trace_event_{};
+    std::vector<std::byte> trace_records_;
+    uint32_t trace_seq_ = 0;
+    bool trace_pending_ = false;
 };
 
 std::unique_ptr<draft::Drafter> make_dflash2(const draft::Settings& settings,

@@ -1690,6 +1690,9 @@ void Qwen4Runtime::run_moe_and_combine(nn::Ctx& c, const LayerWeights& lw,
                 kernels_q4::route_trace(top_idx.data, tokens, shape.top_k, layer, model_.num_layers,
                                         trace + k_route_trace_header_bytes,
                                         reinterpret_cast<uint32_t*>(trace), state_->route_trace_cap,
+                                        reinterpret_cast<uint32_t*>(
+                                            trace + state_->route_trace_widths_off),
+                                        state_->route_trace_cap_calls,
                                         c.stream);
             }
             if (cpu_moe) {

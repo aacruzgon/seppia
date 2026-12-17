@@ -2218,10 +2218,11 @@ namespace {
 
 __global__ void route_trace_kernel(const int32_t* __restrict__ top_idx, int tokens, int top_k,
                                    int layer, int layers, uint8_t* __restrict__ trace,
-                                   uint32_t* __restrict__ counter, uint32_t cap_tokens) {
-    const uint32_t base = *counter;
-    const int i = static_cast<int>(threadIdx.x);
-    if (i < tokens * top_k) {
+                                   uint32_t* __restrict__ counter, uint32_t cap_tokens,
+                                   uint32_t* __restrict__ widths, uint32_t cap_calls) {
+    const uint32_t base = counter[0];
+    for (int i = static_cast<int>(threadIdx.x); i < tokens * top_k;
+         i += static_cast<int>(blockDim.x)) {
         const uint32_t pos = base + static_cast<uint32_t>(i / top_k);
         if (pos < cap_tokens) {
             trace[(static_cast<std::size_t>(pos) * layers + layer) * top_k + i % top_k] =
@@ -2229,17 +2230,24 @@ __global__ void route_trace_kernel(const int32_t* __restrict__ top_idx, int toke
         }
     }
     __syncthreads();
-    if (layer == layers - 1 && i == 0) *counter = base + static_cast<uint32_t>(tokens);
+    if (layer == layers - 1 && threadIdx.x == 0) {
+        counter[0] = base + static_cast<uint32_t>(tokens);
+        const uint32_t call = counter[1];
+        if (call < cap_calls) widths[call] = static_cast<uint32_t>(tokens);
+        counter[1] = call + 1u;
+    }
 }
 
 }  // namespace
 
 void route_trace(const int32_t* top_idx, int tokens, int top_k, int layer, int layers,
-                 uint8_t* trace, uint32_t* counter, uint32_t cap_tokens, cudaStream_t stream) {
-    SEPPIA_CHECK(tokens * top_k <= 256 && trace != nullptr && counter != nullptr,
+                 uint8_t* trace, uint32_t* counter, uint32_t cap_tokens, uint32_t* widths,
+                 uint32_t cap_calls, cudaStream_t stream) {
+    SEPPIA_CHECK(tokens > 0 && top_k > 0 && trace != nullptr && counter != nullptr &&
+                     widths != nullptr,
                  "qwen4::route_trace: invalid input");
     route_trace_kernel<<<1, 256, 0, stream>>>(top_idx, tokens, top_k, layer, layers, trace,
-                                              counter, cap_tokens);
+                                              counter, cap_tokens, widths, cap_calls);
     CUDA_CHECK(cudaGetLastError());
 }
 

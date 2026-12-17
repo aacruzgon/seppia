@@ -32,6 +32,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace seppia::dflash2 {
@@ -43,6 +44,28 @@ constexpr float k_default_step_cost_ratio = 0.095f;
 constexpr float k_default_c0_ratio = 0.80f;
 constexpr int k_min_selector_top_k = 16;
 constexpr int k_suffix_t1_min_len = 8;
+constexpr uint32_t k_draft_trace_magic = 0x52543244u;
+constexpr uint32_t k_draft_trace_version = 1;
+constexpr std::size_t k_draft_trace_params_bytes = (sizeof(DeviceParams) + 255u) & ~std::size_t{255};
+
+struct DraftTraceHead {
+    uint32_t seq;
+    int32_t anchor;
+    int64_t prefix_len;
+    int32_t draft_count;
+    int32_t tree_nodes;
+    int32_t draft_tokens[k_max_block_size];
+    float draft_confidences[k_max_block_size];
+    int32_t tree_tokens[seppia::kernels::k_max_tree_nodes];
+    int8_t tree_parent[seppia::kernels::k_max_tree_nodes];
+};
+
+static_assert(std::is_trivially_copyable_v<DraftTraceHead>);
+
+std::size_t draft_trace_hidden_bytes(const Config& cfg) noexcept {
+    return static_cast<std::size_t>(cfg.num_layers + 1) * static_cast<std::size_t>(cfg.block_size) *
+           static_cast<std::size_t>(cfg.hidden_size) * sizeof(__nv_bfloat16);
+}
 
 struct DraftView {
     const Config* cfg = nullptr;
@@ -68,6 +91,7 @@ struct DraftView {
     const void* compact_q4_dev = nullptr;
     int compact_q4_prefix_vocab = 0;
     bool tree_mode = false;
+    __nv_bfloat16* trace_dev = nullptr;
 };
 
 struct CommitView {
@@ -316,6 +340,23 @@ void run_draft_graph(const DraftView& v, nn::Ctx& c) {
                 }
             }
         }
+        if (v.trace_dev != nullptr && !c.is_measuring()) {
+            CUDA_CHECK(cudaMemcpyAsync(
+                v.trace_dev + static_cast<std::size_t>(l) * static_cast<std::size_t>(blk) *
+                                  static_cast<std::size_t>(hidden),
+                residual.data,
+                static_cast<std::size_t>(blk) * static_cast<std::size_t>(hidden) *
+                    sizeof(__nv_bfloat16),
+                cudaMemcpyDefault, c.stream));
+        }
+    }
+    if (v.trace_dev != nullptr && !c.is_measuring()) {
+        CUDA_CHECK(cudaMemcpyAsync(
+            v.trace_dev + static_cast<std::size_t>(cfg.num_layers) * static_cast<std::size_t>(blk) *
+                              static_cast<std::size_t>(hidden),
+            h.data,
+            static_cast<std::size_t>(blk) * static_cast<std::size_t>(hidden) * sizeof(__nv_bfloat16),
+            cudaMemcpyDefault, c.stream));
     }
     auto pred_hidden = cfg.shift_label ? h.slice(0, num_pred) : h.slice(1, num_pred);
 
@@ -1536,9 +1577,79 @@ DFlash2::DFlash2(const draft::Settings& settings, const gpu::Facts& facts, bool 
                   static_cast<double>(heap_.used_bytes()) / (1024.0 * 1024.0),
                   exl3_note.c_str());
     log::info(msg);
+    init_draft_trace();
 }
 
-DFlash2::~DFlash2() noexcept { cuda::drain_teardown(last_stream_); }
+DFlash2::~DFlash2() noexcept {
+    cuda::drain_teardown(last_stream_);
+    if (!trace_path_.empty()) dump_draft_trace();
+}
+
+void DFlash2::init_draft_trace() {
+    trace_path_ = env::str("SEPPIA_DRAFT_TRACE");
+    if (trace_path_.empty()) return;
+    auto mapped = cuda::try_map(k_draft_trace_params_bytes + draft_trace_hidden_bytes(cfg_));
+    if (!mapped.has_value()) {
+        perf::state().note("draft_trace_off", "SEPPIA_DRAFT_TRACE: not enough host RAM to pin");
+        trace_path_.clear();
+        return;
+    }
+    trace_host_ = std::move(*mapped);
+    trace_event_ = cuda::Event::create();
+}
+
+void DFlash2::trace_draft(Stream stream) {
+    if (!trace_host_) return;
+    CUDA_CHECK(cudaMemcpyAsync(trace_host_.data(), params_dev_, sizeof(DeviceParams),
+                               cudaMemcpyDeviceToHost, stream));
+    trace_event_.record(stream);
+    trace_pending_ = true;
+}
+
+void DFlash2::flush_draft_trace() {
+    if (!trace_pending_) return;
+    trace_pending_ = false;
+    cuda::sync_diagnostic(trace_event_);
+    DeviceParams p{};
+    std::memcpy(&p, trace_host_.data(), sizeof(DeviceParams));
+    DraftTraceHead hd{};
+    hd.seq = trace_seq_++;
+    hd.anchor = p.block_ids[0];
+    hd.prefix_len = p.prefix_len;
+    hd.draft_count = p.draft_count;
+    hd.tree_nodes = p.tree_spec.num_nodes;
+    std::memcpy(hd.draft_tokens, p.draft_tokens, sizeof(hd.draft_tokens));
+    std::memcpy(hd.draft_confidences, p.draft_confidences, sizeof(hd.draft_confidences));
+    std::memcpy(hd.tree_tokens, p.tree_spec.tokens, sizeof(hd.tree_tokens));
+    std::memcpy(hd.tree_parent, p.tree_spec.parent, sizeof(hd.tree_parent));
+    const std::size_t hidden_bytes = draft_trace_hidden_bytes(cfg_);
+    const std::size_t at = trace_records_.size();
+    trace_records_.resize(at + sizeof(DraftTraceHead) + hidden_bytes);
+    std::memcpy(trace_records_.data() + at, &hd, sizeof(DraftTraceHead));
+    std::memcpy(trace_records_.data() + at + sizeof(DraftTraceHead),
+                static_cast<const std::byte*>(trace_host_.data()) + k_draft_trace_params_bytes,
+                hidden_bytes);
+}
+
+void DFlash2::dump_draft_trace() const noexcept {
+    std::FILE* f = os::open_file_write(trace_path_);
+    if (f == nullptr) return;
+    const uint32_t hdr[8] = {k_draft_trace_magic,
+                             k_draft_trace_version,
+                             static_cast<uint32_t>(cfg_.num_layers + 1),
+                             static_cast<uint32_t>(cfg_.block_size),
+                             static_cast<uint32_t>(cfg_.hidden_size),
+                             static_cast<uint32_t>(sizeof(DraftTraceHead)),
+                             trace_seq_,
+                             0u};
+    std::fwrite(hdr, sizeof(hdr), 1, f);
+    if (!trace_records_.empty()) std::fwrite(trace_records_.data(), trace_records_.size(), 1, f);
+    std::fclose(f);
+    char msg[192];
+    std::snprintf(msg, sizeof(msg), "dflash2: draft trace %u rounds -> %s", trace_seq_,
+                  trace_path_.c_str());
+    log::info(msg);
+}
 
 draft::Proposal DFlash2::make_proposal(bool stochastic) const noexcept {
     draft::Proposal p{};
@@ -1865,6 +1976,10 @@ void DFlash2::run_draft_pass(nn::Ctx& c, int tier_idx, bool tree_mode) const {
         dv.compact_q4_prefix_vocab = st.hot_offset;
     }
     dv.tree_mode = tree_mode;
+    if (trace_host_) {
+        dv.trace_dev = reinterpret_cast<__nv_bfloat16*>(
+            static_cast<std::byte*>(trace_host_.device_ptr()) + k_draft_trace_params_bytes);
+    }
     run_draft_graph(dv, c);
     if (!c.is_measuring()) {
         SEPPIA_CHECK(c.total_bytes() <= scratch_bytes_,
@@ -1990,6 +2105,7 @@ void DFlash2::commit_taps_only(const uint16_t* taps_bf16_dev, int rows, int star
 void DFlash2::launch_draft(int32_t anchor_token, const int32_t* anchor_dev, int token_pos,
                            float temperature, uint64_t seed, Stream stream) {
     last_stream_ = stream;
+    flush_draft_trace();
     const float eff_temp = (temperature > 0.0f) ? (temperature * k_draft_temp_scale) : 0.0f;
     if (embed_on_host_) {
         SEPPIA_CHECK(anchor_dev == nullptr, "dflash2: host embedding requires host anchor token");
@@ -2022,6 +2138,7 @@ void DFlash2::launch_draft(int32_t anchor_token, const int32_t* anchor_dev, int 
         nn::Ctx c = nn::Ctx::over(scratch_base_, scratch_bytes_, stream);
         run_draft_pass(c, active_tier_, false);
     }
+    trace_draft(stream);
 }
 
 void DFlash2::rebuild_hot_mask() noexcept {
@@ -2105,6 +2222,7 @@ draft::Proposal DFlash2::advance(std::span<const int32_t> verified_tokens,
 
     if (use_cuda_graphs_ && graph_ready_ && commit_rows <= cfg_.block_size &&
         commit_rows <= ring_slots_) {
+        flush_draft_trace();
         const bool use_tree = tree_mode_ && supports_tree_mode();
         const float eff_temp = (temperature > 0.0f) ? (temperature * k_draft_temp_scale) : 0.0f;
         const SuffixHint hint = suffix_hint_;
@@ -2150,6 +2268,7 @@ draft::Proposal DFlash2::advance(std::span<const int32_t> verified_tokens,
         } else {
             draft_graphs_[static_cast<std::size_t>(active_tier_)].launch(stream);
         }
+        trace_draft(stream);
         length_ = next_pos;
         return make_proposal(eff_temp > 0.0f);
     }
