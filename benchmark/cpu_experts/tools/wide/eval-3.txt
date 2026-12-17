@@ -1,0 +1,18 @@
+## true cost: fixed
+  current              bench3  216 ( +0.0%)  set  225 ( +0.0%)  worst task  +0.0%  comment  +0.0% const  +0.0% delete  +0.0% insert  +0.0% rename  +0.0%
+  no reset, init 128   bench3  247 (+14.3%)  set  250 (+11.0%)  worst task -24.4%  comment +14.1% const +14.4% delete +15.7% insert  +6.5% rename  +8.1%
+  127 only (cnt>=64)   bench3  288 (+33.0%)  set  284 (+26.1%)  worst task  +5.6%  comment +22.8% const +22.1% delete +24.5% insert +19.4% rename +39.7%
+  127/63 by count      bench3  286 (+32.1%)  set  287 (+27.4%)  worst task  +6.1%  comment +24.7% const +23.8% delete +28.1% insert +20.6% rename +38.9%
+  hazard gate 1/60     bench3  288 (+33.0%)  set  286 (+27.2%)  worst task -26.4%  comment +25.1% const +24.5% delete +28.3% insert +21.0% rename +36.4%
+  hazard gate 1/100    bench3  264 (+22.3%)  set  283 (+25.8%)  worst task -29.6%  comment +25.1% const +18.4% delete +28.3% insert +21.0% rename +35.7%
+  EV(fixed model)      bench3  288 (+33.0%)  set  281 (+25.0%)  worst task -22.7%  comment +22.8% const +21.4% delete +24.5% insert +19.4% rename +35.3%
+  EV(miss model)       bench3  288 (+33.0%)  set  279 (+24.0%)  worst task -29.6%  comment +22.9% const +16.7% delete +24.7% insert +19.5% rename +34.9%
+## true cost: miss
+  current              bench3  242 ( +0.0%)  set  245 ( +0.0%)  worst task  +0.0%  comment  +0.0% const  +0.0% delete  +0.0% insert  +0.0% rename  +0.0%
+  no reset, init 128   bench3  256 ( +5.9%)  set  256 ( +4.5%)  worst task -20.6%  comment  +7.4% const  +6.8% delete  +7.3% insert  +1.7% rename  +1.7%
+  127 only (cnt>=64)   bench3  270 (+11.4%)  set  267 ( +8.7%)  worst task -11.7%  comment  +9.3% const  +8.1% delete  +9.4% insert  +7.3% rename  +9.6%
+  127/63 by count      bench3  271 (+11.8%)  set  269 ( +9.9%)  worst task  -9.0%  comment +10.9% const  +9.8% delete +12.2% insert  +8.5% rename  +9.2%
+  hazard gate 1/60     bench3  270 (+11.4%)  set  268 ( +9.5%)  worst task -35.1%  comment +11.1% const  +9.9% delete +12.2% insert  +8.4% rename  +7.4%
+  hazard gate 1/100    bench3  251 ( +3.6%)  set  266 ( +8.6%)  worst task -38.9%  comment +11.1% const  +5.1% delete +12.2% insert  +8.4% rename  +7.8%
+  EV(fixed model)      bench3  270 (+11.4%)  set  265 ( +8.0%)  worst task -31.6%  comment  +9.3% const  +7.6% delete  +9.4% insert  +7.3% rename  +7.1%
+  EV(miss model)       bench3  270 (+11.4%)  set  264 ( +7.8%)  worst task -38.9%  comment  +9.9% const  +4.4% delete +10.3% insert  +7.9% rename  +7.4%
