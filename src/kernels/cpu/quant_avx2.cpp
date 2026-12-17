@@ -236,19 +236,25 @@ constexpr int k_max_tile_blocks = 16;
 
 template <int NT>
 void fill_lane_act(const BlockQ8K* const* act, int blocks,
-                   int8_t (&lane_act)[NT][k_max_tile_blocks][4][2][32]) noexcept {
+                   int8_t (&lane_act)[NT][k_max_tile_blocks][4][2][2][32]) noexcept {
     for (int t = 0; t < NT; ++t) {
         for (int i = 0; i < blocks; ++i) {
             for (int g = 0; g < 4; ++g) {
                 const __m256i x0 = load256(act[t][i].qs + 64 * g);
                 const __m256i x1 = load256(act[t][i].qs + 64 * g + 32);
-                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][0]),
-                                   _mm256_permute2x128_si256(x0, x1, 0x20));
-                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][1]),
-                                   _mm256_permute2x128_si256(x0, x1, 0x31));
+                const __m256i lo = _mm256_permute2x128_si256(x0, x1, 0x20);
+                const __m256i hi = _mm256_permute2x128_si256(x0, x1, 0x31);
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][0][0]), lo);
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][0][1]), _mm256_abs_epi8(lo));
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][1][0]), hi);
+                _mm256_store_si256(reinterpret_cast<__m256i*>(lane_act[t][i][g][1][1]), _mm256_abs_epi8(hi));
             }
         }
     }
+}
+
+inline __m256i dot_i8_abs(__m256i w, const int8_t (&a)[2][32]) noexcept {
+    return _mm256_maddubs_epi16(load256(a[1]), _mm256_sign_epi8(w, load256(a[0])));
 }
 
 template <int NT>
@@ -256,7 +262,7 @@ void dot_tile_iq4xs(const std::byte* strip, int blocks, const BlockQ8K* const* a
     const __m256i m4 = _mm256_set1_epi8(0x0F);
     const __m256i order = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
     const __m256i lut = iq4nl_lut();
-    alignas(32) int8_t lane_act[NT][k_max_tile_blocks][4][2][32];
+    alignas(32) int8_t lane_act[NT][k_max_tile_blocks][4][2][2][32];
     fill_lane_act<NT>(act, blocks, lane_act);
     __m256 acc[k_tile_rows][NT];
     for (int r = 0; r < k_tile_rows; ++r) {
@@ -287,8 +293,8 @@ void dot_tile_iq4xs(const std::byte* strip, int blocks, const BlockQ8K* const* a
                     const __m256i hi = _mm256_shuffle_epi8(lut, _mm256_and_si256(_mm256_srli_epi16(rows[r], 4), m4));
                     const __m256i scale = _mm256_shuffle_epi8(scales[r], pick);
                     for (int t = 0; t < NT; ++t) {
-                        const __m256i plo = dot_i8_pairs(lo, load256(lane_act[t][i][g][0]));
-                        const __m256i phi = dot_i8_pairs(hi, load256(lane_act[t][i][g][1]));
+                        const __m256i plo = dot_i8_abs(lo, lane_act[t][i][g][0]);
+                        const __m256i phi = dot_i8_abs(hi, lane_act[t][i][g][1]);
                         s[r][t] = _mm256_add_epi32(s[r][t], _mm256_add_epi32(_mm256_madd_epi16(plo, scale),
                                                                              _mm256_madd_epi16(phi, scale)));
                     }
