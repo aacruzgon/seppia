@@ -862,12 +862,14 @@ __device__ __forceinline__ void for_each_unique_slot(const int32_t* __restrict__
     if constexpr (!k_loop) {
         const int slot = blockIdx.y;
         const int e = pdl_load_dep_i32(idx + slot);
+        if (e < 0) return;
         const uint64_t mask = slot_mask(e, lo, hi);
         if (__ffsll(static_cast<long long>(mask)) - 1 == slot) fn(slot, e, mask);
     } else {
 #pragma unroll 1
         for (int slot = blockIdx.y; slot < nslots; slot += gridDim.y) {
             const int e = __shfl_sync(0xFFFFFFFFu, slot < 32 ? lo : hi, slot & 31);
+            if (e < 0) continue;
             const uint64_t mask = slot_mask(e, lo, hi);
             if (__ffsll(static_cast<long long>(mask)) - 1 == slot) fn(slot, e, mask);
         }
@@ -1053,6 +1055,8 @@ __device__ __forceinline__ std::size_t down_y_offset(int tile, int slot, int r, 
     return ((static_cast<std::size_t>(tile) * (k_topk * m) + slot) * k_tile + r) * m + n;
 }
 
+inline constexpr uint8_t k_no_unique_slot = 0xFF;
+
 __device__ __forceinline__ void compact_unique_with_slot_map_warp0(
     const int32_t* __restrict__ idx, int nslots, int (&uexp)[k_topk * k_max_m],
     unsigned long long (&umask)[k_topk * k_max_m], uint8_t (&slot_u)[k_topk * k_max_m],
@@ -1063,17 +1067,23 @@ __device__ __forceinline__ void compact_unique_with_slot_map_warp0(
     const int hi = lane + 32 < nslots ? pdl_load_dep_i32(idx + lane + 32) : -1;
     uint64_t remaining = nslots == 64 ? ~0ULL : ((1ULL << nslots) - 1ULL);
     int u = 0;
-    for (; remaining != 0ULL; ++u) {
+    while (remaining != 0ULL) {
         const int s = __ffsll(static_cast<long long>(remaining)) - 1;
         const int e = __shfl_sync(0xFFFFFFFFu, s < 32 ? lo : hi, s & 31);
         const uint64_t mask = slot_mask(e, lo, hi);
         remaining &= ~mask;
+        if (e < 0) {
+            if ((mask >> lane) & 1ULL) slot_u[lane] = k_no_unique_slot;
+            if ((mask >> (lane + 32)) & 1ULL) slot_u[lane + 32] = k_no_unique_slot;
+            continue;
+        }
         if (lane == 0) {
             uexp[u] = e;
             umask[u] = mask;
         }
         if ((mask >> lane) & 1ULL) slot_u[lane] = static_cast<uint8_t>(u);
         if ((mask >> (lane + 32)) & 1ULL) slot_u[lane + 32] = static_cast<uint8_t>(u);
+        ++u;
     }
     if (lane == 0) nuniq = u;
 }
@@ -1113,6 +1123,7 @@ __device__ __forceinline__ void combine_ybuf_to_sbuf(
 #pragma unroll
         for (int k = 0; k < k_topk; ++k) {
             const int sl = n * k_topk + k;
+            if (slot_u[sl] == k_no_unique_slot) continue;
             s = __fadd_rn(s, __fmul_rn(pdl_load_dep_f32(wts + sl), ybuf[slot_u[sl]][r][n]));
         }
         sbuf[n][r] = round_bf16(s);
@@ -1167,8 +1178,8 @@ __device__ __forceinline__ void finish_down_split(
         if (lo >= 0) atomicMin(&first[lo], lane);
         if (hi >= 0) atomicMin(&first[hi], lane + 32);
         __syncwarp();
-        if (lo >= 0) first[kExperts + lane] = first[lo];
-        if (hi >= 0) first[kExperts + lane + 32] = first[hi];
+        first[kExperts + lane] = lo >= 0 ? first[lo] : -1;
+        first[kExperts + lane + 32] = hi >= 0 ? first[hi] : -1;
     }
     __syncthreads();
     if (threadIdx.x < k_tile * m) {
@@ -1178,6 +1189,7 @@ __device__ __forceinline__ void finish_down_split(
 #pragma unroll
         for (int k = 0; k < k_topk; ++k) {
             const int sl = n * k_topk + k;
+            if (first[kExperts + sl] < 0) continue;
             const uint16_t y =
                 __ldcg(&down_y[down_y_offset(tile, first[kExperts + sl], r, n, m)]);
             s = __fadd_rn(s, __fmul_rn(pdl_load_dep_f32(wts + sl), bf16_bits_to_f32(y)));

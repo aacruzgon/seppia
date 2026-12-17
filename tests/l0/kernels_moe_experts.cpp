@@ -15,6 +15,7 @@
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #ifdef SEPPIA_HAS_SM120A
@@ -1871,6 +1872,52 @@ bool test_moe_s8tc_suite(const GpuContext& ctx, Rng& rng) {
         ok &= pass;
     };
 
+    auto compare_decode_skip = [&](const moe::Shape& sh, const ExpertMatrix& w13, const DeviceArray<uint8_t>& w13_p,
+                                   const ExpertMatrix& w2, const DeviceArray<uint8_t>& w2_p, int m) {
+        const std::vector<int32_t> idx = make_routing(rng, m, sh.top_k, k_e_alloc);
+        std::vector<float> wts = rand_uniform_vec(rng, sz(m, sh.top_k), 0.05, 0.25);
+        std::vector<int32_t> skip_idx = idx, zero_idx = idx;
+        for (int t = 0; t < m; ++t) {
+            const auto row = idx.begin() + static_cast<std::ptrdiff_t>(t) * sh.top_k;
+            int spare = 0;
+            while (std::find(row, row + sh.top_k, spare) != row + sh.top_k) ++spare;
+            for (int k = 1; k < sh.top_k; k += 3) {
+                skip_idx[sz(t * sh.top_k + k)] = -1;
+                zero_idx[sz(t * sh.top_k + k)] = spare;
+                wts[sz(t * sh.top_k + k)] = 0.0f;
+            }
+        }
+        DeviceArray<uint16_t> dx(to_bf16(randn_bf16(rng, sz(m, sh.hidden), 1.0)));
+        DeviceArray<float> dwts(wts);
+        const weights::Expert ex = make_s8_ex(w13, &w13_p, w2, &w2_p, weights::GateUpLayout::split);
+        auto run_one = [&](const std::vector<int32_t>& ridx) {
+            DeviceArray<int32_t> didx(ridx);
+            MoeWs ws(pol, m, 0, sh);
+            ws.counters.zero(stream);
+            auto ws_v = ws.view(true);
+            DeviceArray<uint16_t> dact(sz(m, sh.top_k, sh.inter));
+            DeviceArray<float> dout(sz(m, sh.hidden));
+            moe::up(dx.get(), m, didx.get(), ex, dact.get(), pol, stream, sh, nullptr, &ws_v);
+            moe::down(dact.get(), m, didx.get(), dwts.get(), ex, nullptr, nullptr, dout.get(), nullptr, ws_v, pol, stream, sh);
+            ctx.sync();
+            return std::make_pair(bf16_download(dact), dout.download());
+        };
+        const auto [ref_act, ref] = run_one(zero_idx);
+        const auto [got_act_all, got] = run_one(skip_idx);
+        std::vector<float> got_act, kept_act;
+        for (std::size_t sl = 0; sl < skip_idx.size(); ++sl) {
+            if (skip_idx[sl] < 0) continue;
+            const auto off = static_cast<std::ptrdiff_t>(sl) * sh.inter;
+            got_act.insert(got_act.end(), got_act_all.begin() + off, got_act_all.begin() + off + sh.inter);
+            kept_act.insert(kept_act.end(), ref_act.begin() + off, ref_act.begin() + off + sh.inter);
+        }
+        const double ue = rel_l2(got_act, to_f64_vec(kept_act)), de = rel_l2(got, to_f64_vec(ref));
+        const bool pass = ue < 1e-6 && de < 1e-5;
+        std::printf("%s s8tc decode with -1 entries H=%d I=%d m=%d: up=%.2e dn=%.2e\n", pass ? "PASS" : "FAIL",
+                    sh.hidden, sh.inter, m, ue, de);
+        ok &= pass;
+    };
+
     auto compare_prefill = [&](const moe::Shape& sh, const ExpertMatrix& w13, const DeviceArray<uint8_t>& w13_p,
                                const ExpertMatrix& w2, const DeviceArray<uint8_t>& w2_p,
                                weights::GateUpLayout gu, int tokens, bool bf16_delta) {
@@ -2000,6 +2047,10 @@ bool test_moe_s8tc_suite(const GpuContext& ctx, Rng& rng) {
     for (int m : {1, 2, 4, 8}) {
         compare_decode(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_iq, &q4_w2_iq_p, G::split, m, false, false, false);
         compare_decode(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_q4k, &q4_w2_q4k_p, G::split, m, false, false, false);
+    }
+    for (int m : {2, 5, 8}) {
+        compare_decode_skip(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_q4k, q4_w2_q4k_p, m);
+        compare_decode_skip(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_iq, q4_w2_iq_p, m);
     }
     compare_decode(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_q4k, &q4_w2_q4k_p, G::interleaved, 1, false, false, true);
     compare_decode(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_iq, &q4_w2_iq_p, G::interleaved, 4, true, true, false);
