@@ -1542,6 +1542,10 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
             }
             CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
         }
+        if (!state_->lent && remap_lent_chunks()) {
+            const int target = std::min(state_->lend_decode_slots, mapped_cache_slots());
+            if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
+        }
     }
     const KvLayoutBytes step =
         is_initial ? KvLayoutBytes{} : kv_layout_bytes(state_->kv_fmt, k_kv_grow_step_tokens, model_);
@@ -1582,6 +1586,10 @@ void Qwen4Runtime::shrink_kv_mapped(int target_tokens) {
 
     const int prev_slots = weights_->moe_cache_live_slots;
     if (state_->lent) return;
+    if (remap_lent_chunks()) {
+        const int target = std::min(state_->lend_decode_slots, mapped_cache_slots());
+        if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
+    }
     regrow_moe_cache();
     if (weights_->moe_cache_live_slots > prev_slots) {
         char msg[160];
@@ -1662,13 +1670,18 @@ void Qwen4Runtime::setup_lending() {
         }
     }
     std::vector<std::pair<unsigned long long, std::size_t>> chunks;
+    state_->lend_chunks.clear();
     if (decode_slots > prefill_slots) {
         chunks.reserve(weights_->moe_cache_planes.size());
-        for (MoeCachePlane& mp : weights_->moe_cache_planes) {
+        for (std::size_t p = 0; p < weights_->moe_cache_planes.size(); ++p) {
+            MoeCachePlane& mp = weights_->moe_cache_planes[p];
             std::size_t bytes = 0;
             const unsigned long long h =
                 mp.heap.grow_shared(static_cast<std::size_t>(decode_slots) * mp.stride_bytes, bytes);
-            if (h != 0) chunks.emplace_back(h, bytes);
+            if (h != 0) {
+                chunks.emplace_back(h, bytes);
+                state_->lend_chunks.push_back(LendChunk{p, h, bytes});
+            }
         }
     }
     std::size_t next = 0;
@@ -1703,9 +1716,46 @@ bool Qwen4Runtime::borrow_prefill_vram() {
     return true;
 }
 
+bool Qwen4Runtime::remap_lent_chunks() {
+    if (!state_->lend_on || state_->lend_chunks.empty()) return false;
+    constexpr std::size_t k_absent = static_cast<std::size_t>(-1);
+    std::size_t remapped = 0;
+    for (const LendChunk& lc : state_->lend_chunks) {
+        MoeCachePlane& mp = weights_->moe_cache_planes[lc.plane];
+        if (mp.heap.offset_of(lc.handle) != k_absent) continue;
+        try {
+            mp.heap.map_alias(lc.handle, lc.bytes);
+        } catch (const std::exception& e) {
+            perf::state().note("prefill_lend", e.what());
+            continue;
+        }
+        ++remapped;
+    }
+    if (remapped == 0) return false;
+    int prefill_slots = weights_->moe_cache_cap_slots;
+    for (const LendChunk& lc : state_->lend_chunks) {
+        const MoeCachePlane& mp = weights_->moe_cache_planes[lc.plane];
+        const std::size_t off = mp.heap.offset_of(lc.handle);
+        if (off == k_absent || mp.stride_bytes == 0) continue;
+        prefill_slots = std::min(prefill_slots, static_cast<int>(off / mp.stride_bytes));
+    }
+    const int decode_slots = mapped_cache_slots();
+    state_->lend_prefill_slots = std::min(prefill_slots, decode_slots);
+    state_->lend_decode_slots = decode_slots;
+    ++state_->lend_remaps;
+    char msg[192];
+    std::snprintf(msg, sizeof(msg),
+                  "qwen4: prefill slot lending: cache re-mapped %zu shared chunk(s), prefills run with %d "
+                  "slots, decode with %d",
+                  remapped, state_->lend_prefill_slots, state_->lend_decode_slots);
+    log::info(msg);
+    return true;
+}
+
 void Qwen4Runtime::return_prefill_vram() {
     if (!state_->lend_on || !state_->lent) return;
     if (state_->expert_stream) state_->expert_stream.order_before(stream_.get());
+    (void)remap_lent_chunks();
     const int target = std::min(state_->lend_decode_slots, mapped_cache_slots());
     if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
     state_->prefill_scratch.full_mapped = false;
@@ -1740,6 +1790,7 @@ void Qwen4Runtime::finalize_ctx_and_graphs(int fitted_ctx_tokens) {
         state_->lent = false;
         weights_->moe_cache_max_slots = weights_->moe_cache_live_slots;
     }
+    state_->lend_chunks.clear();
     state_->pruned_unembed.reset();
     vram_mark("finalize start");
     allocate_state(fitted_ctx_tokens);
