@@ -48,11 +48,21 @@ Paired differences against A in the same round (rounds 1, 2, 3):
   - Lowering it to 0.2 (C) gives longer chains and a −1% average.
   - Raising it to 0.45 (D) costs agent −3.9% and code −1.2%.
 
-**D's edit gain is consistent: +3.1% in all 3 rounds.**
-- Edits are drafted by the suffix drafter, whose acceptance is near 1.
-- With r 0.45 the edit chains come out shorter (k-mix 2:8 3:6 4:8 … 7:12 against A's 3:5 … 7:20), and those rounds run faster per token.
-- This suggests the wide verify step costs more per extra draft than r 0.3 assumes.
-- A separate r for suffix chains (say 0.45) and drafter chains (0.3) would take both gains: about +3% on edits and no loss elsewhere. That needs a code change and another window; not done.
+**D's edit gain (+3.1%) is a round-alignment effect on one task, not a per-draft cost effect** (corrected 2026-12-17, after the first version of this note).
+- Decoding is greedy, so every run of an arm repeats the same rounds. "3 rounds out of 3" only shows the run repeats exactly, not that the effect is general.
+- Per task (tok/s, rounds 1–3):
+
+  | arm | fnmatch-rename | shlex-typehints | textwrap-const |
+  |---|---|---|---|
+  | A | 202.5 / 202.7 / 202.5 | 232.5 / 241.2 / 232.4 | 277.5 / 277.0 / 276.5 |
+  | C | 201.4 / 201.4 / 202.0 | 241.6 / 231.0 / 242.2 | 274.6 / 277.0 / 278.1 |
+  | D | 204.8 / 204.6 / 205.2 | 252.1 / 251.9 / 252.4 | 280.4 / 279.2 / 280.9 |
+
+- Most of the gain is shlex-typehints. Edit requests are almost all wide suffix verifies (`spec_src` wide: 20, 17 and 14 rounds per task) plus 3–12 drafter rounds per task; there are no `sfx` rounds.
+- In shlex-typehints, D's shorter drafter chains give 5 drafter rounds (21 tokens) instead of 3 (17). The wide verifies then start at different positions: **15 wide rounds instead of 17**, with 1521 tokens proposed instead of 1583.
+- C lands on the same 15 rounds in 2 of 3 runs (241–242 tok/s); A and B land on 17 rounds (232). One wide verify with experts on the CPU costs several ordinary rounds, so 2 fewer is the whole gain.
+- On the other two tasks D gains about +1.1%, also from a deterministic path.
+- r only sets drafter chain lengths; the wide verifies' length comes from the suffix match and slow start. A separate r for suffix chains would therefore have nothing to act on here: `sfx` rounds occur in 1–3 requests per run.
 
 **TC down from width 4 (T)** shows no effect, within noise of A on all four classes. 6e8da51 (TC from width 2) stays.
 
@@ -109,5 +119,5 @@ Plain decode with pf1 (102.3 / 107.3 / 100.5) reproduces window9's plain fills 2
 
 ## Follow-ups (not done)
 
-- Separate r for suffix chains and drafter chains: about +3% on edits from D.
+- None for r. Whether to run a drafter round or a wide verify (and how long a wide verify should be) is what moves edit throughput; that is the suffix slow-start / wide-cap policy, a separate study.
 - None for prefetch depth.
