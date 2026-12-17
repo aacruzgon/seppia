@@ -230,6 +230,21 @@ std::size_t effective_vram_budget(std::size_t requested_bytes, std::size_t free_
     return requested_bytes > 0 ? std::min(requested_bytes, usable) : usable;
 }
 
+weights::DenseFormat default_dflash2_weight_format(weights::DenseFormat dense_precision,
+                                                   bool cpu_experts) noexcept {
+    if (cpu_experts) return weights::DenseFormat::int4;
+    return dense_precision == weights::DenseFormat::bf16 ? weights::DenseFormat::bf16
+                                                         : weights::DenseFormat::int8;
+}
+
+void apply_cpu_expert_draft_defaults(draft::Settings& settings, float step_cost_hint) noexcept {
+    if (!settings.step_cost_ratio.has_value()) settings.step_cost_ratio = step_cost_hint;
+    if (!settings.tree_verify.has_value()) settings.tree_verify = false;
+    if (!settings.suffix_slow_start.has_value()) settings.suffix_slow_start = true;
+    if (!settings.suffix_wide_by_count.has_value()) settings.suffix_wide_by_count = true;
+    if (!settings.host_codebooks.has_value()) settings.host_codebooks = true;
+}
+
 Options options_from_env(Options base) {
     if (base.model_path.empty()) {
         const std::string model = first_non_empty_env("SEPPIA_MODEL", "SEPPIA_MODEL_PATH");

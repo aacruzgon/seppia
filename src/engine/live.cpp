@@ -237,10 +237,8 @@ class LiveEngine final : public Engine {
             draft_settings.weight_format = *resolved.options.overrides.draft;
         } else if (drafter_kind == draft::Kind::dflash2 ||
                    (drafter_kind == draft::Kind::hybrid && has_dflash2_path)) {
-            draft_settings.weight_format =
-                (resolved.profile.precision.dense == weights::DenseFormat::bf16)
-                    ? weights::DenseFormat::bf16
-                    : weights::DenseFormat::int8;
+            draft_settings.weight_format = default_dflash2_weight_format(
+                resolved.profile.precision.dense, !resolved.options.cpu_expert_cores.empty());
         } else {
             draft_settings.weight_format =
                 (resolved.profile.precision.dense == weights::DenseFormat::int8)
@@ -272,14 +270,7 @@ class LiveEngine final : public Engine {
         }
         draft_settings.vram_reserve_bytes = draft_reserve_bytes;
         if (const std::optional<float> hint = runtime_->spec_step_cost_hint(); hint.has_value()) {
-            if (!draft_settings.step_cost_ratio.has_value()) draft_settings.step_cost_ratio = hint;
-            if (!draft_settings.tree_verify.has_value()) draft_settings.tree_verify = false;
-            if (!draft_settings.suffix_slow_start.has_value()) {
-                draft_settings.suffix_slow_start = true;
-            }
-            if (!draft_settings.suffix_wide_by_count.has_value()) {
-                draft_settings.suffix_wide_by_count = true;
-            }
+            apply_cpu_expert_draft_defaults(draft_settings, *hint);
         }
         if (drafter_kind != draft::Kind::none) {
             log::progress("load", "done=0 total=0 label=" +

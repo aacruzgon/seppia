@@ -178,6 +178,36 @@ void test_env_parsing() {
     }
 }
 
+void test_cpu_expert_draft_defaults() {
+    using weights::DenseFormat;
+    SEPPIA_TEST_CHECK(default_dflash2_weight_format(DenseFormat::int8, true) == DenseFormat::int4);
+    SEPPIA_TEST_CHECK(default_dflash2_weight_format(DenseFormat::bf16, true) == DenseFormat::int4);
+    SEPPIA_TEST_CHECK(default_dflash2_weight_format(DenseFormat::bf16, false) == DenseFormat::bf16);
+    SEPPIA_TEST_CHECK(default_dflash2_weight_format(DenseFormat::int8, false) == DenseFormat::int8);
+    SEPPIA_TEST_CHECK(default_dflash2_weight_format(DenseFormat::fp8, false) == DenseFormat::int8);
+
+    draft::Settings unset;
+    apply_cpu_expert_draft_defaults(unset, 0.3f);
+    SEPPIA_TEST_CHECK(unset.step_cost_ratio == std::optional<float>{0.3f});
+    SEPPIA_TEST_CHECK(unset.tree_verify == std::optional<bool>{false});
+    SEPPIA_TEST_CHECK(unset.suffix_slow_start == std::optional<bool>{true});
+    SEPPIA_TEST_CHECK(unset.suffix_wide_by_count == std::optional<bool>{true});
+    SEPPIA_TEST_CHECK(unset.host_codebooks == std::optional<bool>{true});
+
+    draft::Settings explicit_off;
+    explicit_off.step_cost_ratio = 0.5f;
+    explicit_off.tree_verify = true;
+    explicit_off.suffix_slow_start = false;
+    explicit_off.suffix_wide_by_count = false;
+    explicit_off.host_codebooks = false;
+    apply_cpu_expert_draft_defaults(explicit_off, 0.3f);
+    SEPPIA_TEST_CHECK(explicit_off.step_cost_ratio == std::optional<float>{0.5f});
+    SEPPIA_TEST_CHECK(explicit_off.tree_verify == std::optional<bool>{true});
+    SEPPIA_TEST_CHECK(explicit_off.suffix_slow_start == std::optional<bool>{false});
+    SEPPIA_TEST_CHECK(explicit_off.suffix_wide_by_count == std::optional<bool>{false});
+    SEPPIA_TEST_CHECK(explicit_off.host_codebooks == std::optional<bool>{false});
+}
+
 void test_validation_and_resolve() {
     for (const std::function<void(Options&)>& mutate : std::vector<std::function<void(Options&)>>{
              [](Options& o) { o.device_index = -1; },
@@ -1201,6 +1231,7 @@ int main() {
         test_ctx_and_budget_parsers();
         test_env_parsing();
         test_validation_and_resolve();
+        test_cpu_expert_draft_defaults();
         test_cli_quant_flags();
         test_arg_parser();
         test_warm_prefix();

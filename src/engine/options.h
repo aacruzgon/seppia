@@ -35,6 +35,9 @@ void append_control_vectors(std::string_view key, std::string_view spec,
                             std::vector<edit::ControlVector>& out, bool require_scale = false);
 std::pair<int, int> parse_control_layer_range(std::string_view key, std::string_view spec);
 std::size_t effective_vram_budget(std::size_t requested_bytes, std::size_t free_bytes) noexcept;
+weights::DenseFormat default_dflash2_weight_format(weights::DenseFormat dense_precision,
+                                                   bool cpu_experts) noexcept;
+void apply_cpu_expert_draft_defaults(draft::Settings& settings, float step_cost_hint) noexcept;
 
 Options options_from_env(Options base = {});
 void validate_options(const Options& options);
