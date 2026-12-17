@@ -3089,6 +3089,9 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         cuda::sync_setup(stream_.get());
         encoded_imgs.clear();
     }
+    if (kernels::attn::gqa_prefill_release_scratch(stream_.get()) > 0) {
+        vram_mark("prefill: seal unpack scratch released");
+    }
 
     return PrefillResult{state_->dev_logits, done, false};
 }

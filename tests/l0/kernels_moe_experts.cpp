@@ -1873,7 +1873,8 @@ bool test_moe_s8tc_suite(const GpuContext& ctx, Rng& rng) {
     };
 
     auto compare_decode_skip = [&](const moe::Shape& sh, const ExpertMatrix& w13, const DeviceArray<uint8_t>& w13_p,
-                                   const ExpertMatrix& w2, const DeviceArray<uint8_t>& w2_p, int m) {
+                                   const ExpertMatrix& w2, const DeviceArray<uint8_t>* w2_p, int m,
+                                   const moe::LaunchPolicy& lp, const char* path) {
         const std::vector<int32_t> idx = make_routing(rng, m, sh.top_k, k_e_alloc);
         std::vector<float> wts = rand_uniform_vec(rng, sz(m, sh.top_k), 0.05, 0.25);
         std::vector<int32_t> skip_idx = idx, zero_idx = idx;
@@ -1889,16 +1890,16 @@ bool test_moe_s8tc_suite(const GpuContext& ctx, Rng& rng) {
         }
         DeviceArray<uint16_t> dx(to_bf16(randn_bf16(rng, sz(m, sh.hidden), 1.0)));
         DeviceArray<float> dwts(wts);
-        const weights::Expert ex = make_s8_ex(w13, &w13_p, w2, &w2_p, weights::GateUpLayout::split);
+        const weights::Expert ex = make_s8_ex(w13, &w13_p, w2, w2_p, weights::GateUpLayout::split);
         auto run_one = [&](const std::vector<int32_t>& ridx) {
             DeviceArray<int32_t> didx(ridx);
-            MoeWs ws(pol, m, 0, sh);
+            MoeWs ws(lp, m, 0, sh);
             ws.counters.zero(stream);
             auto ws_v = ws.view(true);
             DeviceArray<uint16_t> dact(sz(m, sh.top_k, sh.inter));
             DeviceArray<float> dout(sz(m, sh.hidden));
-            moe::up(dx.get(), m, didx.get(), ex, dact.get(), pol, stream, sh, nullptr, &ws_v);
-            moe::down(dact.get(), m, didx.get(), dwts.get(), ex, nullptr, nullptr, dout.get(), nullptr, ws_v, pol, stream, sh);
+            moe::up(dx.get(), m, didx.get(), ex, dact.get(), lp, stream, sh, nullptr, &ws_v);
+            moe::down(dact.get(), m, didx.get(), dwts.get(), ex, nullptr, nullptr, dout.get(), nullptr, ws_v, lp, stream, sh);
             ctx.sync();
             return std::make_pair(bf16_download(dact), dout.download());
         };
@@ -1913,8 +1914,8 @@ bool test_moe_s8tc_suite(const GpuContext& ctx, Rng& rng) {
         }
         const double ue = rel_l2(got_act, to_f64_vec(kept_act)), de = rel_l2(got, to_f64_vec(ref));
         const bool pass = ue < 1e-6 && de < 1e-5;
-        std::printf("%s s8tc decode with -1 entries H=%d I=%d m=%d: up=%.2e dn=%.2e\n", pass ? "PASS" : "FAIL",
-                    sh.hidden, sh.inter, m, ue, de);
+        std::printf("%s %s decode with -1 entries H=%d I=%d m=%d: up=%.2e dn=%.2e\n", pass ? "PASS" : "FAIL",
+                    path, sh.hidden, sh.inter, m, ue, de);
         ok &= pass;
     };
 
@@ -2048,9 +2049,17 @@ bool test_moe_s8tc_suite(const GpuContext& ctx, Rng& rng) {
         compare_decode(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_iq, &q4_w2_iq_p, G::split, m, false, false, false);
         compare_decode(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_q4k, &q4_w2_q4k_p, G::split, m, false, false, false);
     }
-    for (int m : {2, 5, 8}) {
-        compare_decode_skip(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_q4k, q4_w2_q4k_p, m);
-        compare_decode_skip(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_iq, q4_w2_iq_p, m);
+    {
+        const ExpertMatrix q4_w2_q8 = make_expert_matrix(rng, k_q4.hidden, k_q4.inter, F::q8_0, 0.03);
+        moe::LaunchPolicy pol_fused = pol, pol_split = pol;
+        pol_fused.split_down_nvfp4 = false;
+        pol_split.split_down_nvfp4 = true;
+        for (int m : {2, 5, 8}) {
+            compare_decode_skip(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_q4k, &q4_w2_q4k_p, m, pol, "s8tc");
+            compare_decode_skip(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_iq, &q4_w2_iq_p, m, pol, "s8tc");
+            compare_decode_skip(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_q8, nullptr, m, pol_fused, "generic fused");
+            compare_decode_skip(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_q8, nullptr, m, pol_split, "generic split");
+        }
     }
     compare_decode(k_q4, q4_w13_iq, q4_w13_iq_p, q4_w2_q4k, &q4_w2_q4k_p, G::interleaved, 1, false, false, true);
     compare_decode(k_q4, q4_w13_q4k, q4_w13_q4k_p, q4_w2_iq, &q4_w2_iq_p, G::interleaved, 4, true, true, false);
