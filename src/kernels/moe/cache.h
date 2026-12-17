@@ -14,10 +14,14 @@ inline constexpr int k_max_planes = 6;
 inline constexpr int k_max_stage_planes = 3;
 inline constexpr float k_lfu_unseen = -1.0e30f;
 inline constexpr int k_ctl_lfu_tokens = 4;
+inline constexpr int k_ctl_prefetch_jobs = 5;
+inline constexpr int k_prefetch_jobs = 4;
 
 __host__ __device__ constexpr uint32_t lfu_clock(uint32_t calls, uint32_t tokens, bool per_token) noexcept {
     return per_token ? tokens : calls;
 }
+
+enum class Jobs { pulls, prefetch };
 
 struct Plane {
     const std::byte* src = nullptr;
@@ -79,6 +83,6 @@ void stage_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
 void select_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
                   const int32_t* miss_experts, const int32_t* miss_exp_n, int start, int cap,
                   TileDesc* out_tiles, int32_t* out_n, int32_t* batch_count, cudaStream_t stream);
-void fill(const Table& t, int sms, cudaStream_t stream);
+void fill(const Table& t, int sms, cudaStream_t stream, Jobs jobs = Jobs::pulls);
 
 }  // namespace seppia::kernels::moe::cache

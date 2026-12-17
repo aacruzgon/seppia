@@ -15,7 +15,7 @@ constexpr int k_fill_threads = 256;
 constexpr int k_fill_unroll = 4;
 constexpr std::size_t k_chunk_vec = static_cast<std::size_t>(k_fill_threads) * k_fill_unroll;
 constexpr int k_fill_max_blocks = 16;
-constexpr int k_ctl_words = 5;
+constexpr int k_ctl_words = 6;
 constexpr std::size_t k_align_bytes = 256;
 constexpr uint64_t k_pinned_key = ~uint64_t{0};
 
@@ -390,11 +390,12 @@ stage_select_kernel(int experts, const TileDesc* __restrict__ miss_tiles,
     }
 }
 
-__global__ void __launch_bounds__(k_fill_threads) fill_kernel(Table t) {
-    const std::size_t jobs = t.ctl[2];
+__global__ void __launch_bounds__(k_fill_threads) fill_kernel(Table t, bool prefetched) {
+    const std::size_t jobs = t.ctl[prefetched ? k_ctl_prefetch_jobs : 2];
     if (jobs == 0) return;
+    const int base = prefetched ? t.slots : 0;
     for (int p = 0; p < t.plane_count; ++p) {
-        copy_plane_jobs<true>(t.planes[p], jobs, t.job_expert, t.job_slot);
+        copy_plane_jobs<true>(t.planes[p], jobs, t.job_expert + base, t.job_slot + base);
     }
 }
 
@@ -431,7 +432,8 @@ std::size_t bytes(int experts, int slots) noexcept {
     const auto s = static_cast<std::size_t>(slots);
     return math::align_up(e * sizeof(int32_t), k_align_bytes) +
            math::align_up(e * sizeof(float), k_align_bytes) +
-           math::align_up(s * sizeof(int32_t), k_align_bytes) * 4 +
+           math::align_up(s * sizeof(int32_t), k_align_bytes) * 2 +
+           math::align_up((s + k_prefetch_jobs) * sizeof(int32_t), k_align_bytes) * 2 +
            math::align_up(k_ctl_words * sizeof(uint32_t), k_align_bytes) +
            math::align_up(sizeof(Stats), k_align_bytes);
 }
@@ -452,8 +454,8 @@ Table bind(void* base, int experts, int slots) {
     t.slot_expert = static_cast<int32_t*>(take(s * sizeof(int32_t)));
     t.slot_stamp = static_cast<uint32_t*>(take(s * sizeof(uint32_t)));
     t.expert_key = static_cast<float*>(take(e * sizeof(float)));
-    t.job_slot = static_cast<int32_t*>(take(s * sizeof(int32_t)));
-    t.job_expert = static_cast<int32_t*>(take(s * sizeof(int32_t)));
+    t.job_slot = static_cast<int32_t*>(take((s + k_prefetch_jobs) * sizeof(int32_t)));
+    t.job_expert = static_cast<int32_t*>(take((s + k_prefetch_jobs) * sizeof(int32_t)));
     t.ctl = static_cast<uint32_t*>(take(k_ctl_words * sizeof(uint32_t)));
     t.stats = static_cast<Stats*>(take(sizeof(Stats)));
     t.experts = experts;
@@ -543,10 +545,10 @@ void stage_batch(int experts, const TileDesc* miss_tiles, const int32_t* miss_n,
     CUDA_CHECK(cudaGetLastError());
 }
 
-void fill(const Table& t, int sms, cudaStream_t stream) {
+void fill(const Table& t, int sms, cudaStream_t stream, Jobs jobs) {
     const unsigned grid = static_cast<unsigned>(
         (sms > 0 && sms < k_fill_max_blocks) ? sms : k_fill_max_blocks);
-    fill_kernel<<<grid, k_fill_threads, 0, stream>>>(t);
+    fill_kernel<<<grid, k_fill_threads, 0, stream>>>(t, jobs == Jobs::prefetch);
     CUDA_CHECK(cudaGetLastError());
 }
 

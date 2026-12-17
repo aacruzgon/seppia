@@ -98,6 +98,19 @@ Q8Scratch q8_1_scratch(int slot = 0);
 
 void q8_1_prewarm_scratch(Stream stream);
 
+std::size_t q8_1_scratch_bytes() noexcept;
+
+class Q8ScratchScope {
+  public:
+    explicit Q8ScratchScope(void* zeroed_base) noexcept;
+    ~Q8ScratchScope();
+    Q8ScratchScope(const Q8ScratchScope&) = delete;
+    Q8ScratchScope& operator=(const Q8ScratchScope&) = delete;
+
+  private:
+    void* prev_ = nullptr;
+};
+
 bool can_prepare_q8_1(const weights::Dense& w, int m) noexcept;
 
 void prepare_q8_1(const void* x_bf16, int m, int cols, bool needs_sum, Stream stream,
