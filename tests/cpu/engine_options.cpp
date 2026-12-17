@@ -791,9 +791,16 @@ void test_perf_state_and_graph_stats() {
     perf::record_spec_source(perf::SpecSource::drafter, 5, 5);
     perf::record_spec_source(perf::SpecSource::wide, 15, 2);
     SEPPIA_TEST_EQ(perf::format_spec_sources(), std::string("draft:2/8/12,wide:1/2/15"));
-    SEPPIA_TEST_CHECK(ps.format_summary(sum).ends_with(" spec_src=draft:2/8/12,wide:1/2/15"));
+    SEPPIA_TEST_EQ(perf::format_spec_shape(), std::string("spec_k=5:1,7:1 spec_pos=2/2,2/2,2/2,1/2,1/2,0/1,0/1"));
+    SEPPIA_TEST_CHECK(ps.format_summary(sum).ends_with(
+        " spec_src=draft:2/8/12,wide:1/2/15 spec_k=5:1,7:1 spec_pos=2/2,2/2,2/2,1/2,1/2,0/1,0/1"));
+    perf::record_spec_source(perf::SpecSource::drafter, 0, 0);
+    perf::record_spec_source(perf::SpecSource::drafter, 2, 9);
+    SEPPIA_TEST_EQ(perf::format_spec_shape(),
+                   std::string("spec_k=0:1,2:1,5:1,7:1 spec_pos=3/3,3/3,2/2,1/2,1/2,0/1,0/1"));
     ps.reset_request();
     SEPPIA_TEST_CHECK(perf::format_spec_sources().empty());
+    SEPPIA_TEST_CHECK(perf::format_spec_shape().empty());
 
     log::clear_recent();
     log::set_console_echo(false);

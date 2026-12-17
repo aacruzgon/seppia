@@ -28,6 +28,35 @@ struct SpecSourceStats {
     }
 };
 
+constexpr int k_shape_slots = 17;
+
+struct SpecShapeStats {
+    std::atomic<int> rounds_at_k[k_shape_slots]{};
+    std::atomic<int> reached[k_shape_slots]{};
+    std::atomic<int> passed[k_shape_slots]{};
+
+    void reset() noexcept {
+        for (int i = 0; i < k_shape_slots; ++i) {
+            rounds_at_k[i].store(0, std::memory_order_relaxed);
+            reached[i].store(0, std::memory_order_relaxed);
+            passed[i].store(0, std::memory_order_relaxed);
+        }
+    }
+
+    void record(int proposed, int accepted) noexcept {
+        const int k = proposed < 0 ? 0 : (proposed >= k_shape_slots ? k_shape_slots - 1 : proposed);
+        const int a = accepted < 0 ? 0 : (accepted > k ? k : accepted);
+        rounds_at_k[k].fetch_add(1, std::memory_order_relaxed);
+        for (int i = 1; i <= k; ++i) reached[i].fetch_add(1, std::memory_order_relaxed);
+        for (int i = 1; i <= a; ++i) passed[i].fetch_add(1, std::memory_order_relaxed);
+    }
+};
+
+SpecShapeStats& spec_shape() noexcept {
+    static SpecShapeStats stats;
+    return stats;
+}
+
 SpecSourceStats& spec_sources() noexcept {
     static SpecSourceStats stats;
     return stats;
@@ -85,6 +114,7 @@ void State::reset() {
     sliding_l2_split.reset();
     moe_mma.reset();
     spec_sources().reset();
+    spec_shape().reset();
     std::lock_guard<std::mutex> lk(notes_mu);
     notes.clear();
 }
@@ -93,6 +123,7 @@ void State::reset_request() {
     decode_graph.reset_request();
     spec_graph.reset_request();
     spec_sources().reset();
+    spec_shape().reset();
     std::lock_guard<std::mutex> lk(notes_mu);
     notes.clear();
 }
@@ -104,6 +135,7 @@ void record_spec_source(SpecSource source, int proposed_tokens, int accepted_tok
     s.rounds[i].fetch_add(1, std::memory_order_relaxed);
     s.proposed[i].fetch_add(proposed_tokens, std::memory_order_relaxed);
     s.accepted[i].fetch_add(accepted_tokens, std::memory_order_relaxed);
+    if (source == SpecSource::drafter) spec_shape().record(proposed_tokens, accepted_tokens);
 }
 
 std::string format_spec_sources() {
@@ -118,6 +150,24 @@ std::string format_spec_sources() {
                            s.proposed[i].load(std::memory_order_relaxed));
     }
     return out;
+}
+
+std::string format_spec_shape() {
+    const SpecShapeStats& s = spec_shape();
+    std::string ks;
+    std::string pos;
+    for (int k = 0; k < k_shape_slots; ++k) {
+        const int n = s.rounds_at_k[k].load(std::memory_order_relaxed);
+        if (n != 0) ks += std::format("{}{}:{}", ks.empty() ? "" : ",", k, n);
+    }
+    for (int i = 1; i < k_shape_slots; ++i) {
+        const int reached = s.reached[i].load(std::memory_order_relaxed);
+        if (reached == 0) break;
+        pos += std::format("{}{}/{}", pos.empty() ? "" : ",",
+                           s.passed[i].load(std::memory_order_relaxed), reached);
+    }
+    if (ks.empty()) return {};
+    return "spec_k=" + ks + " spec_pos=" + pos;
 }
 
 void State::note(const char* tag, const char* reason) {
@@ -155,6 +205,7 @@ std::string State::format_summary(const Summary& s) const {
                             static_cast<double>(s.vram_total_bytes) / k_gib_bytes);
     }
     if (const std::string src = format_spec_sources(); !src.empty()) line += " spec_src=" + src;
+    if (const std::string shape = format_spec_shape(); !shape.empty()) line += " " + shape;
     return line;
 }
 

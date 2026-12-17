@@ -293,6 +293,9 @@ Options options_from_env(Options base) {
     if (const std::string v = env::str("SEPPIA_DRAFT_STEP_COST"); !v.empty()) {
         base.drafter.step_cost_ratio = parse::number<float>("SEPPIA_DRAFT_STEP_COST", v, v);
     }
+    if (const std::string v = env::str("SEPPIA_DRAFT_C0_RATIO"); !v.empty()) {
+        base.drafter.zero_draft_cost_ratio = parse::number<float>("SEPPIA_DRAFT_C0_RATIO", v, v);
+    }
     if (!env::str("SEPPIA_DRAFT_TREE").empty()) {
         base.drafter.tree_verify = parse_env_bool("SEPPIA_DRAFT_TREE");
     }
@@ -452,6 +455,11 @@ void validate_options(const Options& options) {
         (!std::isfinite(*options.drafter.step_cost_ratio) || *options.drafter.step_cost_ratio < 0.0f ||
          *options.drafter.step_cost_ratio > 4.0f)) {
         throw std::invalid_argument("drafter.step_cost_ratio must be in [0, 4]");
+    }
+    if (options.drafter.zero_draft_cost_ratio.has_value() &&
+        (!std::isfinite(*options.drafter.zero_draft_cost_ratio) ||
+         *options.drafter.zero_draft_cost_ratio < 0.0f || *options.drafter.zero_draft_cost_ratio > 4.0f)) {
+        throw std::invalid_argument("drafter.zero_draft_cost_ratio must be in [0, 4]");
     }
     if (options.drafter.max_tokens < 1 || options.drafter.max_tokens > k_max_draft_tokens) {
         throw std::invalid_argument("drafter.max_tokens must be in [1, 16]");
