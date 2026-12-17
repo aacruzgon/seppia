@@ -79,6 +79,56 @@ void verify_vmm_heap_residency(const GpuContext& ctx) {
     SEPPIA_TEST_EQ(heap.mapped_bytes(), std::size_t{0});
 }
 
+void verify_vmm_alias_remap(const GpuContext& ctx) {
+    constexpr std::size_t k_mib = std::size_t{1} << 20;
+    constexpr std::size_t k_absent = static_cast<std::size_t>(-1);
+    cuda::Heap owner;
+    owner.reserve(16 * k_mib);
+    if (owner.is_fallback()) return;
+    const std::size_t gran = owner.granularity_bytes();
+    owner.grow(gran);
+    std::size_t shared_bytes = 0;
+    const unsigned long long h = owner.grow_shared(2 * gran, shared_bytes);
+    SEPPIA_TEST_CHECK(h != 0);
+    SEPPIA_TEST_EQ(owner.offset_of(h), gran);
+
+    cuda::Heap alias;
+    alias.reserve(16 * k_mib);
+    alias.map_alias(h, shared_bytes);
+    SEPPIA_TEST_EQ(alias.offset_of(h), std::size_t{0});
+
+    const std::size_t words = shared_bytes / sizeof(uint32_t);
+    std::vector<uint32_t> pat(words);
+    for (std::size_t i = 0; i < words; ++i) pat[i] = static_cast<uint32_t>(i * 2654435761u + 12345u);
+    CUDA_CHECK(cudaMemcpyAsync(alias.base(), pat.data(), shared_bytes, cudaMemcpyHostToDevice,
+                               ctx.stream.get()));
+    ctx.sync();
+
+    owner.shrink(gran);
+    SEPPIA_TEST_EQ(owner.offset_of(h), k_absent);
+    std::vector<uint32_t> got(words, 0u);
+    CUDA_CHECK(cudaMemcpyAsync(got.data(), alias.base(), shared_bytes, cudaMemcpyDeviceToHost,
+                               ctx.stream.get()));
+    ctx.sync();
+    SEPPIA_TEST_CHECK(got == pat);
+
+    owner.map_alias(h, shared_bytes);
+    SEPPIA_TEST_EQ(owner.offset_of(h), gran);
+    std::fill(got.begin(), got.end(), 0u);
+    CUDA_CHECK(cudaMemcpyAsync(got.data(), static_cast<std::byte*>(owner.base()) + gran, shared_bytes,
+                               cudaMemcpyDeviceToHost, ctx.stream.get()));
+    ctx.sync();
+    SEPPIA_TEST_CHECK(got == pat);
+
+    alias.release();
+    std::fill(got.begin(), got.end(), 0u);
+    CUDA_CHECK(cudaMemcpyAsync(got.data(), static_cast<std::byte*>(owner.base()) + gran, shared_bytes,
+                               cudaMemcpyDeviceToHost, ctx.stream.get()));
+    ctx.sync();
+    SEPPIA_TEST_CHECK(got == pat);
+    owner.release();
+}
+
 void verify_graph_and_park_restore_parity(const GpuContext& ctx) {
     constexpr int k_hidden = 512;
     constexpr int k_inter = 1024;
@@ -275,11 +325,12 @@ int main() {
 
         VramScope vram;
         verify_vmm_heap_residency(ctx);
+        verify_vmm_alias_remap(ctx);
         verify_graph_and_park_restore_parity(ctx);
         ctx.sync();
         vram.check_clean("residency_and_graph_parity");
 
-        std::printf("PASS residency_and_graph_parity: eager==graph (3x rel_l2=0), VMM grow/shrink/trim, "
+        std::printf("PASS residency_and_graph_parity: eager==graph (3x rel_l2=0), VMM grow/shrink/trim, alias remap, "
                     "tier park->poison->restore parity, VramScope clean\n");
     });
 }

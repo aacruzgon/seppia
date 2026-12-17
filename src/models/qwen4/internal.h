@@ -97,6 +97,12 @@ struct MoeCachePlane {
     std::size_t chunk_bytes = 0;
 };
 
+struct LendChunk {
+    std::size_t plane = 0;
+    unsigned long long handle = 0;
+    std::size_t bytes = 0;
+};
+
 struct HcWeights {
     const float* norm = nullptr;
     weights::Dense down{};
@@ -425,6 +431,8 @@ struct State {
     int lend_decode_slots = 0;
     int lend_prefill_slots = 0;
     std::size_t lend_aliased = 0;
+    std::vector<LendChunk> lend_chunks;
+    uint64_t lend_remaps = 0;
     int prefill_chunk_cap = 0;
 
     cuda::MappedHost cpu_mailbox;
@@ -652,6 +660,7 @@ class Qwen4Runtime final : public ModelRuntime {
     void refresh_expert_stream();
     bool borrow_prefill_vram();
     void return_prefill_vram();
+    bool remap_lent_chunks();
     void regrow_moe_cache();
     int regrow_target_slots() const;
     int mapped_cache_slots() const noexcept;

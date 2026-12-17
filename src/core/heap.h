@@ -29,6 +29,7 @@ class Heap {
     void shrink(std::size_t target_bytes);
     unsigned long long grow_shared(std::size_t target_bytes, std::size_t& chunk_bytes);
     void map_alias(unsigned long long handle, std::size_t bytes);
+    std::size_t offset_of(unsigned long long handle) const noexcept;
     void trim();
     void release() noexcept;
 

@@ -35,6 +35,7 @@ struct DriverApi {
     CUresult(CUDAAPI* mem_map)(CUdeviceptr, std::size_t, std::size_t, CUmemGenericAllocationHandle,
                                unsigned long long) = nullptr;
     CUresult(CUDAAPI* mem_release)(CUmemGenericAllocationHandle) = nullptr;
+    CUresult(CUDAAPI* mem_retain)(CUmemGenericAllocationHandle*, void*) = nullptr;
     CUresult(CUDAAPI* mem_set_access)(CUdeviceptr, std::size_t, const CUmemAccessDesc*,
                                       std::size_t) = nullptr;
     CUresult(CUDAAPI* mem_unmap)(CUdeviceptr, std::size_t) = nullptr;
@@ -77,6 +78,7 @@ const DriverLoad& load_driver() noexcept {
             !load(d.mem_create, "cuMemCreate") ||
             !load(d.mem_map, "cuMemMap") ||
             !load(d.mem_release, "cuMemRelease") ||
+            !load(d.mem_retain, "cuMemRetainAllocationHandle") ||
             !load(d.mem_set_access, "cuMemSetAccess") ||
             !load(d.mem_unmap, "cuMemUnmap") ||
             !load(d.mem_address_free, "cuMemAddressFree") ||
@@ -419,10 +421,30 @@ void Heap::map_alias(unsigned long long handle, std::size_t bytes) {
         (void)cu.mem_unmap(addr, bytes);
         check_driver(r, "cuMemSetAccess");
     }
+    CUmemGenericAllocationHandle retained = 0;
+    const CUresult rr = cu.mem_retain(&retained, reinterpret_cast<void*>(addr));
+    if (rr != CUDA_SUCCESS) {
+        (void)cu.mem_unmap(addr, bytes);
+        check_driver(rr, "cuMemRetainAllocationHandle");
+    }
+    if (static_cast<unsigned long long>(retained) != handle) {
+        (void)cu.mem_release(retained);
+        (void)cu.mem_unmap(addr, bytes);
+        throw std::logic_error("cuda::Heap::map_alias: retained handle differs from the mapped one");
+    }
     handles_.push_back(handle);
     chunk_bytes_.push_back(bytes);
-    owned_.push_back(false);
+    owned_.push_back(true);
     mapped_bytes_ += bytes;
+}
+
+std::size_t Heap::offset_of(unsigned long long handle) const noexcept {
+    std::size_t offset = 0;
+    for (std::size_t i = 0; i < handles_.size(); ++i) {
+        if (handles_[i] == handle) return offset;
+        offset += chunk_bytes_[i];
+    }
+    return static_cast<std::size_t>(-1);
 }
 
 void Heap::trim() { shrink(used_bytes_); }
