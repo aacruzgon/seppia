@@ -28,6 +28,20 @@ and agent the table below uses paired ratios over all requests, with a 95% inter
 | edit, identical text | 27 | +0.4% (wins 14/27) | **+1.7% (wins 22/27)** |
 | edit, all | 36 | −0.2% ± 1.0% | +2.6% ± 1.9% |
 
+Per round (geomean of paired ratios over all requests of that round):
+
+| kind | decay r1 / r2 | all3 r1 / r2 |
+|---|---|---|
+| prose | +0.9% / +0.5% | **+2.9% / +1.9%** |
+| code | +1.1% / +3.3% | −0.6% / +3.1% (sign flips) |
+| agent | −6.4% / +1.8% (sign flips) | −4.6% / +2.9% (sign flips) |
+| edit, all | −0.1% / −0.2% | **+2.2% / +3.0%** |
+| edit, identical text (all 3 arms) | +0.5% / +0.3% | **+1.7% / +1.6%** (wins 11/14, 11/13) |
+
+all3's prose and edit gains hold with the same sign in both rounds; its code and agent results flip sign between rounds and count
+as noise. The pooled intervals above treat requests as independent although each arm has only 2 server runs, so they are optimistic;
+the per-round agreement is the stricter test.
+
 bench.py (one request per kind, sum of rounds): decay code −1.2%, prose +4.8%, agent −1.7%; all3 code +2.2%, prose +7.1%, agent −2.7%.
 
 ## Conclusions
