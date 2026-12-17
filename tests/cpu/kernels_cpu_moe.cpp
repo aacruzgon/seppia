@@ -202,6 +202,42 @@ void test_dot() {
     }
 }
 
+void test_dot_group() {
+    std::mt19937_64 rng(11);
+    std::normal_distribution<float> nd(0.0f, 1.0f);
+    for (ExpertFormat fmt : {ExpertFormat::q4_k, ExpertFormat::q5_k, ExpertFormat::q6_k, ExpertFormat::iq4_xs}) {
+        for (int cols : {256, 512, 2048}) {
+            const std::size_t rb = kernels::cpu::row_bytes(fmt, cols);
+            const std::size_t stride = rb * 3;
+            std::vector<std::byte> rows(stride * kernels::cpu::k_row_group);
+            fill_rows(fmt, rows.data(), rows.size() / block_bytes(fmt), rng);
+            std::vector<BlockQ8K> act(static_cast<std::size_t>(8 * cols / k_block_elems));
+            std::vector<const BlockQ8K*> ptr(8);
+            for (int t = 0; t < 8; ++t) {
+                std::vector<float> x(static_cast<std::size_t>(cols));
+                for (float& v : x) v = nd(rng);
+                ptr[static_cast<std::size_t>(t)] = act.data() + static_cast<std::size_t>(t) * (cols / k_block_elems);
+                kernels::cpu::quantize(x.data(), cols, act.data() + static_cast<std::size_t>(t) * (cols / k_block_elems));
+            }
+            for (int tokens = 1; tokens <= 8; ++tokens) {
+                float fast[kernels::cpu::k_row_group * 8];
+                float slow[kernels::cpu::k_row_group * 8];
+                kernels::cpu::dot_group(fmt, rows.data(), stride, cols, ptr.data(), tokens, fast);
+                kernels::cpu::detail::dot_group_scalar(fmt, rows.data(), stride, cols, ptr.data(), tokens, slow);
+                for (int r = 0; r < kernels::cpu::k_row_group; ++r) {
+                    float ref[8];
+                    kernels::cpu::dot(fmt, rows.data() + static_cast<std::size_t>(r) * stride, cols, ptr.data(), tokens, ref);
+                    for (int t = 0; t < tokens; ++t) {
+                        const double tol = 1e-5 * (std::fabs(ref[t]) + 1.0);
+                        SEPPIA_TEST_NEAR(fast[r * tokens + t], ref[t], tol);
+                        SEPPIA_TEST_NEAR(slow[r * tokens + t], ref[t], 1e-4 * (std::fabs(ref[t]) + 1.0));
+                    }
+                }
+            }
+        }
+    }
+}
+
 template <ExpertFormat k_fmt>
 void tile_rows(const std::byte* rows, std::byte* tiled, int n_rows, int cols) {
     using Tile = kernels::MoeS8tcTile<k_fmt>;
@@ -587,6 +623,7 @@ int main() {
     return test::run("kernels_cpu_moe", [] {
         test_quantize();
         test_dot();
+        test_dot_group();
         test_tiled();
         test_pool();
         test_pool_iq4();

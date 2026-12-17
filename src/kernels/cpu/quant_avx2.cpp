@@ -60,15 +60,15 @@ inline __m128i unpack_scale_min(const std::byte* q) noexcept {
                          static_cast<int>(u[0]));
 }
 
-template <bool k_high, int NT>
-void dot_q45k(const std::byte* row, int blocks, const BlockQ8K* const* act, float* out) noexcept {
-    constexpr std::size_t k_bb = k_high ? 176 : 144;
-    constexpr std::size_t k_qs = k_high ? 48 : 16;
-    const __m256i m4 = _mm256_set1_epi8(0x0F);
-    __m256 acc[NT];
-    for (int t = 0; t < NT; ++t) acc[t] = _mm256_setzero_ps();
-    for (int i = 0; i < blocks; ++i) {
-        const std::byte* xb = row + static_cast<std::size_t>(i) * k_bb;
+template <bool k_high>
+struct BlockQ45 {
+    static constexpr std::size_t k_bytes = k_high ? 176 : 144;
+
+    template <int NT>
+    static void accumulate(const std::byte* xb, const BlockQ8K* const* act, int i,
+                           __m256 (&acc)[NT]) noexcept {
+        constexpr std::size_t k_qs = k_high ? 48 : 16;
+        const __m256i m4 = _mm256_set1_epi8(0x0F);
         const __m256i sm16 = _mm256_cvtepu8_epi16(unpack_scale_min(xb + 4));
         alignas(32) int16_t sm[16];
         _mm256_store_si256(reinterpret_cast<__m256i*>(sm), sm16);
@@ -105,17 +105,16 @@ void dot_q45k(const std::byte* row, int blocks, const BlockQ8K* const* act, floa
             acc[t] = _mm256_fmadd_ps(_mm256_set1_ps(-mx * y.d), mins, acc[t]);
         }
     }
-    for (int t = 0; t < NT; ++t) out[t] = hsum_ps(acc[t]);
-}
+};
 
-template <int NT>
-void dot_q6k(const std::byte* row, int blocks, const BlockQ8K* const* act, float* out) noexcept {
-    const __m256i m4 = _mm256_set1_epi8(0x0F);
-    const __m256i m2 = _mm256_set1_epi8(0x03);
-    __m256 acc[NT];
-    for (int t = 0; t < NT; ++t) acc[t] = _mm256_setzero_ps();
-    for (int i = 0; i < blocks; ++i) {
-        const std::byte* xb = row + static_cast<std::size_t>(i) * 210;
+struct BlockQ6 {
+    static constexpr std::size_t k_bytes = 210;
+
+    template <int NT>
+    static void accumulate(const std::byte* xb, const BlockQ8K* const* act, int i,
+                           __m256 (&acc)[NT]) noexcept {
+        const __m256i m4 = _mm256_set1_epi8(0x0F);
+        const __m256i m2 = _mm256_set1_epi8(0x03);
         const __m256i sc16 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i*>(xb + 192)));
         const __m256i sc_pair[2] = {_mm256_permute2x128_si256(sc16, sc16, 0x00),
                                     _mm256_permute2x128_si256(sc16, sc16, 0x11)};
@@ -147,8 +146,7 @@ void dot_q6k(const std::byte* row, int blocks, const BlockQ8K* const* act, float
             acc[t] = _mm256_fmadd_ps(_mm256_set1_ps(dx * act[t][i].d), _mm256_cvtepi32_ps(s[t]), acc[t]);
         }
     }
-    for (int t = 0; t < NT; ++t) out[t] = hsum_ps(acc[t]);
-}
+};
 
 inline __m256i iq4nl_lut() noexcept {
     return _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(k_iq4nl_values)));
@@ -173,14 +171,14 @@ inline __m256i dot_i8_pairs(__m256i w, __m256i a) noexcept {
     return _mm256_maddubs_epi16(_mm256_sign_epi8(w, w), _mm256_sign_epi8(a, w));
 }
 
-template <int NT>
-void dot_iq4xs(const std::byte* row, int blocks, const BlockQ8K* const* act, float* out) noexcept {
-    const __m128i m4 = _mm_set1_epi8(0x0F);
-    const __m256i lut = iq4nl_lut();
-    __m256 acc[NT];
-    for (int t = 0; t < NT; ++t) acc[t] = _mm256_setzero_ps();
-    for (int i = 0; i < blocks; ++i) {
-        const std::byte* xb = row + static_cast<std::size_t>(i) * 136;
+struct BlockIq4xs {
+    static constexpr std::size_t k_bytes = 136;
+
+    template <int NT>
+    static void accumulate(const std::byte* xb, const BlockQ8K* const* act, int i,
+                           __m256 (&acc)[NT]) noexcept {
+        const __m128i m4 = _mm_set1_epi8(0x0F);
+        const __m256i lut = iq4nl_lut();
         alignas(16) int16_t ls[8];
         _mm_store_si128(reinterpret_cast<__m128i*>(ls), iq4xs_scales16(xb));
         __m256i s[NT];
@@ -200,7 +198,38 @@ void dot_iq4xs(const std::byte* row, int blocks, const BlockQ8K* const* act, flo
             acc[t] = _mm256_fmadd_ps(_mm256_set1_ps(dx * act[t][i].d), _mm256_cvtepi32_ps(s[t]), acc[t]);
         }
     }
-    for (int t = 0; t < NT; ++t) out[t] = hsum_ps(acc[t]);
+};
+
+inline __m128 hsum4_ps(__m256 a, __m256 b, __m256 c, __m256 d) noexcept {
+    const __m256 abcd = _mm256_hadd_ps(_mm256_hadd_ps(a, b), _mm256_hadd_ps(c, d));
+    return _mm_add_ps(_mm256_castps256_ps128(abcd), _mm256_extractf128_ps(abcd, 1));
+}
+
+template <class Block, int NR, int NT>
+void dot_rows_pass(const std::byte* rows, std::size_t row_stride, int blocks,
+                   const BlockQ8K* const* act, float* out, int out_stride) noexcept {
+    __m256 acc[NR][NT];
+    for (int r = 0; r < NR; ++r) {
+        for (int t = 0; t < NT; ++t) acc[r][t] = _mm256_setzero_ps();
+    }
+    for (int i = 0; i < blocks; ++i) {
+        for (int r = 0; r < NR; ++r) {
+            Block::template accumulate<NT>(rows + static_cast<std::size_t>(r) * row_stride +
+                                               static_cast<std::size_t>(i) * Block::k_bytes,
+                                           act, i, acc[r]);
+        }
+    }
+    if constexpr (NR == k_row_group) {
+        for (int t = 0; t < NT; ++t) {
+            alignas(16) float sums[k_row_group];
+            _mm_store_ps(sums, hsum4_ps(acc[0][t], acc[1][t], acc[2][t], acc[3][t]));
+            for (int r = 0; r < NR; ++r) out[r * out_stride + t] = sums[r];
+        }
+    } else {
+        for (int r = 0; r < NR; ++r) {
+            for (int t = 0; t < NT; ++t) out[r * out_stride + t] = hsum_ps(acc[r][t]);
+        }
+    }
 }
 
 constexpr int k_max_tile_blocks = 16;
@@ -363,15 +392,49 @@ template <int NT>
 void dot_pass(ExpertFormat fmt, const std::byte* row, int blocks, const BlockQ8K* const* act,
               float* out) noexcept {
     switch (fmt) {
-        case ExpertFormat::q4_k: dot_q45k<false, NT>(row, blocks, act, out); return;
-        case ExpertFormat::q5_k: dot_q45k<true, NT>(row, blocks, act, out); return;
-        case ExpertFormat::q6_k: dot_q6k<NT>(row, blocks, act, out); return;
-        case ExpertFormat::iq4_xs: dot_iq4xs<NT>(row, blocks, act, out); return;
+        case ExpertFormat::q4_k: dot_rows_pass<BlockQ45<false>, 1, NT>(row, 0, blocks, act, out, 0); return;
+        case ExpertFormat::q5_k: dot_rows_pass<BlockQ45<true>, 1, NT>(row, 0, blocks, act, out, 0); return;
+        case ExpertFormat::q6_k: dot_rows_pass<BlockQ6, 1, NT>(row, 0, blocks, act, out, 0); return;
+        case ExpertFormat::iq4_xs: dot_rows_pass<BlockIq4xs, 1, NT>(row, 0, blocks, act, out, 0); return;
+        default: return;
+    }
+}
+
+template <int NT>
+void dot_group_pass(ExpertFormat fmt, const std::byte* rows, std::size_t row_stride, int blocks,
+                    const BlockQ8K* const* act, float* out, int out_stride) noexcept {
+    constexpr int k_nr = k_row_group;
+    switch (fmt) {
+        case ExpertFormat::q4_k:
+            dot_rows_pass<BlockQ45<false>, k_nr, NT>(rows, row_stride, blocks, act, out, out_stride);
+            return;
+        case ExpertFormat::q5_k:
+            dot_rows_pass<BlockQ45<true>, k_nr, NT>(rows, row_stride, blocks, act, out, out_stride);
+            return;
+        case ExpertFormat::q6_k:
+            dot_rows_pass<BlockQ6, k_nr, NT>(rows, row_stride, blocks, act, out, out_stride);
+            return;
+        case ExpertFormat::iq4_xs:
+            dot_rows_pass<BlockIq4xs, k_nr, NT>(rows, row_stride, blocks, act, out, out_stride);
+            return;
         default: return;
     }
 }
 
 }  // namespace
+
+void dot_group_avx2(ExpertFormat fmt, const std::byte* rows, std::size_t row_stride, int cols,
+                    const BlockQ8K* const* act, int tokens, float* out) noexcept {
+    constexpr int k_group_pass_tokens = 2;
+    const int blocks = cols / k_block_elems;
+    for (int t0 = 0; t0 < tokens; t0 += k_group_pass_tokens) {
+        if (tokens - t0 == 1) {
+            dot_group_pass<1>(fmt, rows, row_stride, blocks, act + t0, out + t0, tokens);
+        } else {
+            dot_group_pass<2>(fmt, rows, row_stride, blocks, act + t0, out + t0, tokens);
+        }
+    }
+}
 
 void dot_avx2(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const* act,
               int tokens, float* out) noexcept {
@@ -454,6 +517,11 @@ void dot_avx2(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* 
 }
 
 void quantize_avx2(const float* x, int n, BlockQ8K* out) noexcept { quantize_scalar(x, n, out); }
+
+void dot_group_avx2(ExpertFormat fmt, const std::byte* rows, std::size_t row_stride, int cols,
+                    const BlockQ8K* const* act, int tokens, float* out) noexcept {
+    dot_group_scalar(fmt, rows, row_stride, cols, act, tokens, out);
+}
 
 void dot_tile_avx2(ExpertFormat fmt, const std::byte* strip, int cols, const BlockQ8K* const* act,
                    int tokens, float* out) noexcept {

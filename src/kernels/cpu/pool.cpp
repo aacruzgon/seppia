@@ -234,7 +234,7 @@ void Pool::gate_up(int tid, const Plan& plan) noexcept {
     const int hidden = shape_.hidden;
     const LayerExperts& l = *plan.layer;
     const bool tiled = l.gate_up_layout == ExpertLayout::s8tc_16x256;
-    const int rows_per_unit = tiled ? k_tile_rows : 1;
+    const int rows_per_unit = tiled ? k_tile_rows : k_row_group;
     const std::size_t rb = row_bytes(l.gate_up, hidden);
     const std::size_t unit_bytes = rb * static_cast<std::size_t>(rows_per_unit);
     const int units_per_job = inter / rows_per_unit;
@@ -258,8 +258,8 @@ void Pool::gate_up(int tid, const Plan& plan) noexcept {
             dot_tile(l.gate_up, gate, hidden, act, c, g);
             dot_tile(l.gate_up, up, hidden, act, c, u);
         } else {
-            dot(l.gate_up, gate, hidden, act, c, g);
-            dot(l.gate_up, up, hidden, act, c, u);
+            dot_group(l.gate_up, gate, rb, hidden, act, c, g);
+            dot_group(l.gate_up, up, rb, hidden, act, c, u);
         }
         for (int r = 0; r < rows_per_unit; ++r) {
             const std::size_t row = static_cast<std::size_t>(i * rows_per_unit + r);
@@ -295,7 +295,7 @@ void Pool::down(int tid, const Plan& plan) noexcept {
     const int tokens = plan.req->tokens;
     const LayerExperts& l = *plan.layer;
     const bool tiled = l.down_layout == ExpertLayout::s8tc_16x256;
-    const int rows_per_unit = tiled ? k_tile_rows : 1;
+    const int rows_per_unit = tiled ? k_tile_rows : k_row_group;
     const std::size_t rb = row_bytes(l.down, inter);
     const std::size_t units = static_cast<std::size_t>(hidden / rows_per_unit);
     const auto u1 = static_cast<int>(slice(units, tid + 1, threads()));
@@ -315,7 +315,7 @@ void Pool::down(int tid, const Plan& plan) noexcept {
             if (tiled) {
                 dot_tile(l.down, w, inter, act, c, s);
             } else {
-                dot(l.down, w, inter, act, c, s);
+                dot_group(l.down, w, rb, inter, act, c, s);
             }
             for (int r = 0; r < rows_per_unit; ++r) {
                 for (int k = 0; k < c; ++k) {

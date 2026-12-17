@@ -141,6 +141,15 @@ void dot(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K* const
     }
 }
 
+void dot_group(ExpertFormat fmt, const std::byte* rows, std::size_t row_stride, int cols,
+               const BlockQ8K* const* act, int tokens, float* out) noexcept {
+    if (has_avx2()) {
+        detail::dot_group_avx2(fmt, rows, row_stride, cols, act, tokens, out);
+    } else {
+        detail::dot_group_scalar(fmt, rows, row_stride, cols, act, tokens, out);
+    }
+}
+
 bool supports_tiled(ExpertFormat fmt) noexcept {
     return fmt == ExpertFormat::q4_k || fmt == ExpertFormat::iq4_xs;
 }
@@ -248,6 +257,14 @@ void dot_scalar(ExpertFormat fmt, const std::byte* row, int cols, const BlockQ8K
                                                  : dot_block_q45k(xb, fmt == ExpertFormat::q5_k, act[t][i]);
         }
         out[t] = acc;
+    }
+}
+
+void dot_group_scalar(ExpertFormat fmt, const std::byte* rows, std::size_t row_stride, int cols,
+                      const BlockQ8K* const* act, int tokens, float* out) noexcept {
+    for (int r = 0; r < k_row_group; ++r) {
+        dot_scalar(fmt, rows + static_cast<std::size_t>(r) * row_stride, cols, act, tokens,
+                   out + static_cast<std::ptrdiff_t>(r) * tokens);
     }
 }
 
