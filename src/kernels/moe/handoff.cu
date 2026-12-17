@@ -132,6 +132,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     const int warp = tid >> 5;
     const int n = tokens * top_k;
     const uint32_t clock = t.ctl[0] + 1u;
+    const uint32_t token_clock = t.ctl[cache::k_ctl_lfu_tokens] + static_cast<uint32_t>(tokens);
     const mb::MailboxLayout layout = mb::mailbox_layout(hidden);
     const bool lfu = t.lfu_lambda > 0.0f;
     if (tid < t.experts) {
@@ -165,7 +166,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     __syncthreads();
     if (lfu) {
         if (tid < t.experts && uses[tid] > 0) {
-            t.expert_key[tid] = lfu_bump(t.expert_key[tid], static_cast<float>(clock) * t.lfu_lambda, uses[tid]);
+            const uint32_t lfu_now = cache::lfu_clock(clock, token_clock, t.lfu_per_token);
+            t.expert_key[tid] = lfu_bump(t.expert_key[tid], static_cast<float>(lfu_now) * t.lfu_lambda, uses[tid]);
         }
         __syncthreads();
     }
@@ -268,6 +270,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         }
         t.ctl[2] = jobs;
         t.ctl[0] = clock;
+        t.ctl[cache::k_ctl_lfu_tokens] = token_clock;
         ctl[1] = static_cast<uint32_t>(total);
         t.stats->hits += static_cast<unsigned long long>(n - sh.cpu_entries);
         t.stats->misses += static_cast<unsigned long long>(sh.cpu_entries);

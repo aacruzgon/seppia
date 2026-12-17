@@ -359,6 +359,9 @@ Options options_from_env(Options base) {
         }
         base.moe_cache_lfu_decay = d;
     }
+    if (!env::str("SEPPIA_MOE_LFU_PER_TOKEN").empty()) {
+        base.moe_cache_lfu_per_token = parse_env_bool("SEPPIA_MOE_LFU_PER_TOKEN");
+    }
     if (!env::str("SEPPIA_PREFILL_LEND").empty()) {
         base.prefill_slot_lending = parse_env_bool("SEPPIA_PREFILL_LEND");
     }

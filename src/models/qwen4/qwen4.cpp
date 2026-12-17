@@ -531,7 +531,10 @@ void Qwen4Runtime::init_cpu_experts() {
     const float lfu_lambda =
         (lfu_decay > 0.0f && lfu_decay < 1.0f) ? -std::log(lfu_decay) : 0.0f;
     for (LayerWeights& lw : weights_->layers) {
-        if (lw.moe.cache.is_backed()) lw.moe.cache.lfu_lambda = lfu_lambda;
+        if (lw.moe.cache.is_backed()) {
+            lw.moe.cache.lfu_lambda = lfu_lambda;
+            lw.moe.cache.lfu_per_token = cfg_.moe_cache_lfu_per_token;
+        }
     }
     char msg[192];
     std::snprintf(msg, sizeof(msg),

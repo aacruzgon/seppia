@@ -13,6 +13,11 @@ inline constexpr int k_max_experts = 1024;
 inline constexpr int k_max_planes = 6;
 inline constexpr int k_max_stage_planes = 3;
 inline constexpr float k_lfu_unseen = -1.0e30f;
+inline constexpr int k_ctl_lfu_tokens = 4;
+
+__host__ __device__ constexpr uint32_t lfu_clock(uint32_t calls, uint32_t tokens, bool per_token) noexcept {
+    return per_token ? tokens : calls;
+}
 
 struct Plane {
     const std::byte* src = nullptr;
@@ -46,6 +51,7 @@ struct Table {
     int live_slots = 0;
     int min_occupied_slots = 0;
     float lfu_lambda = 0.0f;
+    bool lfu_per_token = false;
     bool has_remapped = false;
     Plane planes[k_max_planes]{};
     int plane_count = 0;
