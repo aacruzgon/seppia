@@ -509,11 +509,18 @@ void Qwen4Runtime::init_cpu_experts() {
             rwb.scratch_bytes > 0 ? base + 2 * sel : nullptr, rwb.scratch_bytes,
             rwb.counter_bytes > 0 ? reinterpret_cast<uint32_t*>(base + 2 * sel + scr) : nullptr,
             rwb.counter_bytes};
-        state_->cpu_pf_stream = cuda::OwnedStream::create(false);
+        state_->cpu_pf_stream =
+            cuda::OwnedStream::create(cfg_.cpu_expert_prefetch_source != 0);
         state_->cpu_pf_fork = cuda::Event::create();
         state_->cpu_pf_xread = cuda::Event::create();
         state_->cpu_pf_go = cuda::Event::create();
         state_->cpu_pf_done = cuda::Event::create();
+        state_->cpu_pf_decided = cuda::Event::create();
+        if (cfg_.cpu_expert_prefetch_source == 2) {
+            state_->cpu_pf_arena = cuda::DeviceBuffer(prefetch_state_arena_bytes());
+            state_->cpu_pf_q8 = cuda::DeviceBuffer(kernels::dense::q8_1_scratch_bytes());
+            state_->cpu_pf_q8.zero_async(stream_.get());
+        }
     }
     cuda::sync_setup(stream_.get());
     state_->cpu_pool = std::make_unique<kernels::cpu::Pool>(

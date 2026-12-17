@@ -121,7 +121,7 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
                const float* __restrict__ top_wts, const uint16_t* __restrict__ x, int tokens,
                int top_k, int32_t* __restrict__ gpu_idx, float* __restrict__ gpu_wts,
                int32_t* __restrict__ split_idx, std::byte* mailbox, uint32_t* ctl, uint32_t* __restrict__ miss_stamp, int hidden,
-               bool promote, int gpu_fills) {
+               bool promote, int gpu_fills, bool defer_prefetched) {
     __shared__ PublishSmem sh;
     __shared__ unsigned long long warp_min[k_threads / 32];
     __shared__ int promote_expert;
@@ -148,13 +148,18 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     __syncthreads();
 
     int slot = -1;
+    bool in_flight = false;
     if (tid < n) {
         const int e = top_idx[tid];
         slot = t.expert_slot[e];
         const int tok = tid / top_k;
         if (lfu) atomicAdd(&uses[e], 1);
+        if (slot >= 0 && defer_prefetched) {
+            const int pending = static_cast<int>(t.ctl[4]);
+            for (int j = 0; j < pending; ++j) in_flight |= t.job_slot[t.slots + j] == slot;
+        }
         if (slot >= 0) {
-            sh.any_slot[tok] = slot;
+            if (!in_flight) sh.any_slot[tok] = slot;
             t.slot_stamp[slot] = clock;
         } else {
             if (atomicOr(&sh.mask[e], 1u << tok) == 0u) atomicAdd(&sh.cpu_experts, 1);
@@ -200,11 +205,13 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     if (pulled) slot = pull_slot[top_idx[tid]];
     if (tid < n) {
         const int placeholder = tokens == 1 ? sh.any_slot[tid / top_k] : -1;
-        gpu_idx[tid] = slot >= 0 ? slot : placeholder;
+        const int row = slot >= 0 ? slot : placeholder;
+        gpu_idx[tid] = row;
         gpu_wts[tid] = slot >= 0 ? top_wts[tid] : 0.0f;
         if (split_idx != nullptr) {
-            split_idx[tid] = pulled ? -1 : (slot >= 0 ? slot : placeholder);
-            split_idx[n + tid] = pulled ? slot : -1;
+            const bool late = pulled || in_flight;
+            split_idx[tid] = late ? -1 : row;
+            split_idx[n + tid] = late ? row : -1;
         }
     }
 
@@ -323,14 +330,14 @@ prefetch_kernel(cache::Table t, const int32_t* __restrict__ idx, const float* __
             t.expert_slot[e] = v;
             t.slot_expert[v] = e;
             t.slot_stamp[v] = clock;
-            t.job_slot[fills] = v;
-            t.job_expert[fills] = e;
+            t.job_slot[t.slots + fills] = v;
+            t.job_expert[t.slots + fills] = e;
         }
         if (tid == e) cand = false;
         __syncthreads();
     }
     if (tid == 0) {
-        t.ctl[2] = static_cast<uint32_t>(fills);
+        t.ctl[4] = static_cast<uint32_t>(fills);
         t.stats->prefetch_jobs += static_cast<unsigned long long>(fills);
     }
 }
@@ -400,7 +407,7 @@ std::size_t miss_stamp_bytes(int layers, int experts) noexcept {
 
 void publish(const cache::Table& t, int layer, const int32_t* top_idx, const float* top_wts,
              const uint16_t* x_bf16, int tokens, int top_k, int32_t* gpu_idx, float* gpu_wts,
-             int32_t* split_idx, const Channel& ch, cudaStream_t stream) {
+             int32_t* split_idx, const Channel& ch, cudaStream_t stream, bool defer_prefetched) {
     SEPPIA_CHECK(ch.active() && t.expert_slot != nullptr && t.experts <= k_max_experts &&
                      t.slots <= k_threads,
                  "moe::handoff::publish: inactive channel or table");
@@ -410,7 +417,8 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
                  "moe::handoff::publish: unsupported shape");
     publish_kernel<<<1, k_threads, 0, stream>>>(t, layer, top_idx, top_wts, x_bf16, tokens, top_k,
                                                 gpu_idx, gpu_wts, split_idx, ch.mailbox, ch.ctl, ch.miss_stamp,
-                                                ch.hidden, ch.promote, ch.gpu_fills);
+                                                ch.hidden, ch.promote, ch.gpu_fills,
+                                                defer_prefetched && split_idx != nullptr);
     CUDA_CHECK(cudaGetLastError());
 }
 
@@ -418,7 +426,8 @@ void prefetch(const cache::Table& t, const int32_t* pred_idx, const float* pred_
               int top_k, int max_fills, cudaStream_t stream) {
     SEPPIA_CHECK(pred_idx != nullptr && pred_wts != nullptr && t.expert_slot != nullptr &&
                      t.experts <= k_max_experts && t.slots <= k_threads && tokens >= 1 &&
-                     tokens * top_k <= k_threads && max_fills >= 0 && max_fills <= k_max_gpu_fills,
+                     tokens * top_k <= k_threads && max_fills >= 0 &&
+                     max_fills <= cache::k_prefetch_jobs,
                  "moe::handoff::prefetch: invalid input");
     prefetch_kernel<<<1, k_threads, 0, stream>>>(t, pred_idx, pred_wts, tokens * top_k, max_fills);
     CUDA_CHECK(cudaGetLastError());

@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 namespace seppia::kernels::dense {
 namespace {
@@ -1108,22 +1109,31 @@ bool dp4a_eligible(const weights::Dense& w) noexcept {
     return (reinterpret_cast<std::uintptr_t>(w.data) & 3u) == 0u;
 }
 
+constexpr std::size_t k_qs_bytes = static_cast<std::size_t>(k_q8_max_inputs) * k_q8_max_m *
+                                   k_q8_max_blocks * 8 * sizeof(int32_t);
+constexpr std::size_t k_ds_bytes =
+    static_cast<std::size_t>(k_q8_max_inputs) * k_q8_max_m * k_q8_max_blocks * sizeof(float2);
+constexpr std::size_t k_base_partial_bytes =
+    static_cast<std::size_t>(k_q8_splitk_max_tiles) * k_q8_splitk * 16 * k_q8_max_m * sizeof(float);
+constexpr std::size_t k_silu_partial_bytes = static_cast<std::size_t>(k_q8_splitk_max_tiles) *
+                                             k_silu_splitk_max * 32 * k_q8_max_m * sizeof(float);
+constexpr std::size_t k_partial_bytes = k_q8_partial_floats * sizeof(float);
+static_assert(k_base_partial_bytes <= k_partial_bytes);
+static_assert(k_silu_partial_bytes <= k_partial_bytes);
+constexpr std::size_t k_done_bytes = static_cast<std::size_t>(k_q8_done_max_tiles) * sizeof(uint32_t);
+
+thread_local std::byte* t_q8_override = nullptr;
+
+Q8ScratchDev q8_layout(std::byte* base) {
+    return Q8ScratchDev{
+        reinterpret_cast<int32_t*>(base),
+        reinterpret_cast<float2*>(base + k_qs_bytes),
+        reinterpret_cast<float*>(base + k_qs_bytes + k_ds_bytes),
+        reinterpret_cast<uint32_t*>(base + k_qs_bytes + k_ds_bytes + k_partial_bytes)};
+}
+
 Q8ScratchDev q8_scratch_for_current_device(cudaStream_t init_stream = nullptr) {
-    constexpr std::size_t k_qs_bytes = static_cast<std::size_t>(k_q8_max_inputs) * k_q8_max_m *
-                                       k_q8_max_blocks * 8 * sizeof(int32_t);
-    constexpr std::size_t k_ds_bytes =
-        static_cast<std::size_t>(k_q8_max_inputs) * k_q8_max_m * k_q8_max_blocks * sizeof(float2);
-    constexpr std::size_t k_base_partial_bytes =
-        static_cast<std::size_t>(k_q8_splitk_max_tiles) * k_q8_splitk * 16 * k_q8_max_m *
-        sizeof(float);
-    constexpr std::size_t k_silu_partial_bytes =
-        static_cast<std::size_t>(k_q8_splitk_max_tiles) * k_silu_splitk_max * 32 * k_q8_max_m *
-        sizeof(float);
-    constexpr std::size_t k_partial_bytes = k_q8_partial_floats * sizeof(float);
-    static_assert(k_base_partial_bytes <= k_partial_bytes);
-    static_assert(k_silu_partial_bytes <= k_partial_bytes);
-    constexpr std::size_t k_done_bytes =
-        static_cast<std::size_t>(k_q8_done_max_tiles) * sizeof(uint32_t);
+    if (t_q8_override != nullptr) return q8_layout(t_q8_override);
     static std::mutex mu;
     static std::array<cuda::DeviceBuffer, 16> bufs;
     static std::array<std::atomic<std::byte*>, 16> ptrs{};
@@ -1166,11 +1176,7 @@ Q8ScratchDev q8_scratch_for_current_device(cudaStream_t init_stream = nullptr) {
             ptrs[d].store(base, std::memory_order_release);
         }
     }
-    return Q8ScratchDev{
-        reinterpret_cast<int32_t*>(base),
-        reinterpret_cast<float2*>(base + k_qs_bytes),
-        reinterpret_cast<float*>(base + k_qs_bytes + k_ds_bytes),
-        reinterpret_cast<uint32_t*>(base + k_qs_bytes + k_ds_bytes + k_partial_bytes)};
+    return q8_layout(base);
 }
 
 template <int M, bool NeedsSum, class Epi>
@@ -4525,6 +4531,17 @@ Q8Scratch q8_1_scratch(int slot) {
 
 void q8_1_prewarm_scratch(Stream stream) {
     (void)q8_scratch_for_current_device(stream);
+}
+
+std::size_t q8_1_scratch_bytes() noexcept {
+    return k_qs_bytes + k_ds_bytes + k_partial_bytes + k_done_bytes;
+}
+
+Q8ScratchScope::Q8ScratchScope(void* zeroed_base) noexcept
+    : prev_(std::exchange(t_q8_override, static_cast<std::byte*>(zeroed_base))) {}
+
+Q8ScratchScope::~Q8ScratchScope() {
+    t_q8_override = static_cast<std::byte*>(prev_);
 }
 
 bool can_prepare_q8_1(const weights::Dense& w, int m) noexcept {

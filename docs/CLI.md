@@ -349,7 +349,8 @@ All CLI flags take precedence over environment variables. Engine environment var
 | `SEPPIA_PREFILL_LEND` | — | `1` | With `--cpu-experts`: the prefill scratch and expert ring are mapped only while a prompt of 128+ tokens prefills; in decode their VRAM holds extra expert-cache slots (`0` keeps them mapped) |
 | `SEPPIA_MOE_LFU_DECAY` | — | `0.98` | CPU-path expert cache: evict the resident expert with the lowest decayed use count (count × decay per layer step, +1 per use); `0` = least recently used; 0.98 measured best: +3.5-4% decode, ppl neutral |
 | `SEPPIA_CPU_EXPERT_PREFETCH` | — | `1` | Experts per layer copied ahead for the next layer, predicted with its router while the host is idle during attention (0-4; 0 = off) |
-| `SEPPIA_CPU_EXPERT_PREFETCH_FROM_ATTN` | — | `0` | Predict a layer's prefetch from its own attention input (router run while attention runs) instead of the previous layer's MoE input |
+| `SEPPIA_CPU_EXPERT_PREFETCH_SOURCE` | — | `moe` | What the prefetch for a layer is predicted from: `moe` = the previous layer's MoE input, `attn` = the layer's own attention input, `state` = the layer's own MoE-input mix of the incoming state (side stream, own q8 scratch) |
+| `SEPPIA_CPU_EXPERT_PREFETCH_DEFER` | — | `0` | A prefetched expert whose copy is still in flight does not hold up the layer's CPU handoff: its up GEMM runs after the copy, with the pulled experts |
 | `SEPPIA_LAYER_POLICY` | `--layer-policy` | — | Per-layer dense weight policy override (`target:format[,...]`) |
 | `SEPPIA_QUANT_OVERRIDE_DIR` | `--quant-override-dir` | — | Directory containing GPTQ INT4 Safetensors overrides |
 | `SEPPIA_ABLATE` | `--ablate` | — | Ablation Safetensors file path |

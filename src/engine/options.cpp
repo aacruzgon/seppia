@@ -137,6 +137,14 @@ std::optional<std::size_t> parse_moe_host(std::string_view key, std::string_view
     return parse_auto_off_mib_bytes(key, spec, "empty MoE host budget");
 }
 
+int parse_prefetch_source(std::string_view key, std::string_view spec) {
+    const std::string lower = parse::ascii_lower(parse::trim_ascii(spec));
+    if (lower == "moe" || lower == "0") return 0;
+    if (lower == "attn" || lower == "1") return 1;
+    if (lower == "state" || lower == "2") return 2;
+    parse::fail(key, spec, "expected moe, attn or state");
+}
+
 int parse_expert_fills(std::string_view key, std::string_view spec) {
     const int n = parse::number<int>(key, spec, spec);
     if (n < 0 || n > 4) parse::fail(key, spec, "expected 0..4 experts per layer");
@@ -337,8 +345,11 @@ Options options_from_env(Options base) {
     if (const std::string v = env::str("SEPPIA_CPU_EXPERT_PREFETCH"); !v.empty()) {
         base.cpu_expert_prefetch = parse_expert_fills("SEPPIA_CPU_EXPERT_PREFETCH", v);
     }
-    if (!env::str("SEPPIA_CPU_EXPERT_PREFETCH_FROM_ATTN").empty()) {
-        base.cpu_expert_prefetch_from_attn = parse_env_bool("SEPPIA_CPU_EXPERT_PREFETCH_FROM_ATTN");
+    if (const std::string v = env::str("SEPPIA_CPU_EXPERT_PREFETCH_SOURCE"); !v.empty()) {
+        base.cpu_expert_prefetch_source = parse_prefetch_source("SEPPIA_CPU_EXPERT_PREFETCH_SOURCE", v);
+    }
+    if (!env::str("SEPPIA_CPU_EXPERT_PREFETCH_DEFER").empty()) {
+        base.cpu_expert_prefetch_defer = parse_env_bool("SEPPIA_CPU_EXPERT_PREFETCH_DEFER");
     }
     if (const std::string v = env::str("SEPPIA_MOE_LFU_DECAY"); !v.empty()) {
         const float d = env::floating_or("SEPPIA_MOE_LFU_DECAY", 0.0f);

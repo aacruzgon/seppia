@@ -411,6 +411,9 @@ struct State {
     cuda::Event cpu_pf_xread;
     cuda::Event cpu_pf_go;
     cuda::Event cpu_pf_done;
+    cuda::Event cpu_pf_decided;
+    cuda::DeviceBuffer cpu_pf_arena;
+    cuda::DeviceBuffer cpu_pf_q8;
     int cpu_pf_layer = -1;
     kernels::moe::handoff::Channel cpu_channel{};
     bool cpu_fill_pending = false;
@@ -490,6 +493,11 @@ class Qwen4Runtime final : public ModelRuntime {
     void dump_state_trace() const noexcept;
     void prefetch_from_attn_input(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
                                   nn::Tensor<const __nv_bfloat16> x) const;
+    void prefetch_from_state(nn::Ctx& c, const LayerWeights& lw, int layer_idx,
+                             nn::Tensor<const __nv_bfloat16> hc_state) const;
+    void prefetch_routed(const LayerWeights& lw, int layer_idx,
+                         nn::Tensor<const __nv_bfloat16> x) const;
+    std::size_t prefetch_state_arena_bytes() const;
     void trace_state(nn::Ctx& c, nn::Tensor<const __nv_bfloat16> x, int layer, int slot) const;
     void init_cpu_experts();
     void report_cpu_experts() const noexcept;
