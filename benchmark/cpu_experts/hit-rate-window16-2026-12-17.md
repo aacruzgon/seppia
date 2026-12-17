@@ -29,7 +29,7 @@ all3 155.0/131.4/280.4 and 162.2/128.8/282.1. The two base runs differ by 4% on 
 
 ## Findings
 
-- **Per-token LFU decay helps a little in both rounds**: decode code +2.1%/+5.2%, prose +4.5%/+3.7%, edits +0.8% on identical-text tasks.
+- **Per-token LFU decay helps a little in both rounds** (correction: window16b, on 12 prose + 6 code + 24 agent requests per round, found it neutral; see hit-rate-window16b-2026-12-17.md): decode code +2.1%/+5.2%, prose +4.5%/+3.7%, edits +0.8% on identical-text tasks.
   This matches the cache simulation (−6.1% misses on DFlash2 greedy traces, roughly +2% tok/s). No regression larger than −2.8% on any task.
 - **Codebooks on host buy 2 slots (53 → 55)** and win 23/24 identical-text edit tasks (+1.1%), but prose decode is −2.8% in both rounds:
   the drafter reads the 123 MiB of codebooks over PCIe each draft step, and prose leans on the drafter most.
