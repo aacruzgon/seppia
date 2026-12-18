@@ -2195,7 +2195,7 @@ model::GraphCaptureResult Qwen4Runtime::capture_split(
         head_err == cudaSuccess ? cudaGraphInstantiate(&tail_exec.exec, tail, 0) : head_err;
     if (tail_err != cudaSuccess) {
         (void)cudaGetLastError();
-        return discard("split_instantiate");
+        return discard(model::detail::tagged_cuda_error("split_instantiate", tail_err));
     }
     (void)cudaGraphDestroy(head);
     (void)cudaGraphDestroy(tail);

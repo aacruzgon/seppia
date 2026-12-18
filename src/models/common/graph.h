@@ -10,6 +10,9 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <map>
+#include <mutex>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -36,6 +39,18 @@ inline void record_graph_result(perf::GraphStats& stats, const GraphCaptureResul
 }
 
 namespace detail {
+
+inline const char* tagged_cuda_error(const char* tag, cudaError_t err) {
+    static std::mutex mu;
+    static std::map<std::pair<std::string, int>, std::string> names;
+    const std::lock_guard<std::mutex> lock(mu);
+    auto [it, fresh] = names.try_emplace({tag, static_cast<int>(err)});
+    if (fresh) {
+        const char* name = cudaGetErrorName(err);
+        it->second = std::string(tag) + ":" + (name != nullptr ? name : "unknown");
+    }
+    return it->second.c_str();
+}
 
 inline bool is_capture_exception(const std::exception& e) noexcept {
     const char* msg = e.what();
