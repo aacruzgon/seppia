@@ -42,7 +42,7 @@ struct GqaSparseGroupedSmem {
     static constexpr int k_ulist_off = k_buf_off + k_buf_bytes;
     static constexpr int k_ulist_bytes = 2048 * 4;
     static constexpr int k_bkt_off = k_ulist_off + k_ulist_bytes;
-    static constexpr int k_bkt_bytes = 16 * 4;
+    static constexpr int k_bkt_bytes = 32 * 4;
     static constexpr int k_lut_off = k_bkt_off + k_bkt_bytes;
     static constexpr int k_bytes = k_lut_off + (IsSeal ? k_seal_lut_bytes : 0);
 };
@@ -616,7 +616,9 @@ __device__ __forceinline__ int resolve_grouped_tok(
         if (u_idx < n_unique) {
             const uint32_t entry = u_list[u_idx];
             qmask_out = entry & 0xFu;
-            return (static_cast<int>(entry >> 4) << cr_shift) | (row & cr_mask);
+            const int blk = static_cast<int>(entry >> 4);
+            const int slot = blk_to_slot != nullptr ? blk_to_slot[blk] : blk;
+            return (slot << cr_shift) | (row & cr_mask);
         }
         qmask_out = 0u;
         return -1;
@@ -706,14 +708,15 @@ gqa_prefill_sparse_grouped_tc_kernel(
 
     if (warp < n_q) {
         const int qi = qi_base + warp;
-        const int32_t* const row =
+        const int32_t* const row = selected_blocks + static_cast<std::size_t>(qi) * top_blocks;
+        const int32_t* const slot_row =
             (remapped_blocks != nullptr)
                 ? (remapped_blocks + static_cast<std::size_t>(qi - qi_offset) * top_blocks)
-                : (selected_blocks + static_cast<std::size_t>(qi) * top_blocks);
+                : nullptr;
         const uint32_t bit = 1u << warp;
         for (int b_ord = lane; b_ord < top_blocks; b_ord += 32) {
             const int blk = row[b_ord];
-            if (blk < 0) continue;
+            if (blk < 0 || (slot_row != nullptr && slot_row[b_ord] < 0)) continue;
             const uint32_t tag = static_cast<uint32_t>(blk) << 4;
             uint32_t slot = (static_cast<uint32_t>(blk) * 2654435761u) >> 20;
             while (true) {
@@ -729,52 +732,70 @@ gqa_prefill_sparse_grouped_tc_kernel(
     }
     __syncthreads();
 
-    uint32_t c0 = 0u, c1 = 0u, c2 = 0u, c3 = 0u, c4 = 0u;
-#pragma unroll 4
     for (int i = tid; i < 4096; i += k_pf_nt) {
-        const uint32_t val = htbl[i];
-        if (val != 0xFFFFFFFFu) {
-            const uint32_t m = val & 0xFu;
-            const int b = (__popc(m) >= 2) ? 0 : __ffs(m);
-            c0 += (b == 0);
-            c1 += (b == 1);
-            c2 += (b == 2);
-            c3 += (b == 3);
-            c4 += (b == 4);
+        if (htbl[i] == 0xFFFFFFFFu || htbl[(i - 1) & 4095] != 0xFFFFFFFFu) continue;
+        int len = 1;
+        while (htbl[(i + len) & 4095] != 0xFFFFFFFFu) ++len;
+        for (int a = 1; a < len; ++a) {
+            const uint32_t v = htbl[(i + a) & 4095];
+            int b = a - 1;
+            while (b >= 0 && htbl[(i + b) & 4095] > v) {
+                htbl[(i + b + 1) & 4095] = htbl[(i + b) & 4095];
+                --b;
+            }
+            htbl[(i + b + 1) & 4095] = v;
         }
     }
-    auto reduce_add_bkt = [&](uint32_t c, int b) {
-#pragma unroll
-        for (int off = 16; off > 0; off >>= 1) c += __shfl_xor_sync(0xFFFFFFFFu, c, off);
-        if (lane == 0 && c != 0u) atomicAdd(&s_bkt[b], c);
-    };
-    reduce_add_bkt(c0, 0);
-    reduce_add_bkt(c1, 1);
-    reduce_add_bkt(c2, 2);
-    reduce_add_bkt(c3, 3);
-    reduce_add_bkt(c4, 4);
     __syncthreads();
 
+    constexpr int k_warp_slots = 4096 / k_pf_nw;
+    const int w0 = warp * k_warp_slots;
+    const uint32_t lt_mask = (1u << lane) - 1u;
+    auto bucket_of = [](uint32_t val) -> int {
+        if (val == 0xFFFFFFFFu) return -1;
+        const uint32_t m = val & 0xFu;
+        return (__popc(m) >= 2) ? 0 : __ffs(m);
+    };
+    uint32_t wc[5] = {0u, 0u, 0u, 0u, 0u};
+    for (int it = 0; it < k_warp_slots; it += 32) {
+        const int b = bucket_of(htbl[w0 + it + lane]);
+#pragma unroll
+        for (int k = 0; k < 5; ++k) wc[k] += __popc(__ballot_sync(0xFFFFFFFFu, b == k));
+    }
+    if (lane == 0) {
+#pragma unroll
+        for (int k = 0; k < 5; ++k) s_bkt[11 + warp * 5 + k] = wc[k];
+    }
+    __syncthreads();
     if (tid == 0) {
         uint32_t acc = 0u;
 #pragma unroll
-        for (int b = 0; b < 5; ++b) {
-            s_bkt[5 + b] = acc;
-            acc += s_bkt[b];
+        for (int k = 0; k < 5; ++k) {
+            s_bkt[5 + k] = acc;
+            for (int w = 0; w < k_pf_nw; ++w) acc += s_bkt[11 + w * 5 + k];
         }
         s_bkt[10] = acc;
     }
     __syncthreads();
 
     const int n_unique = static_cast<int>(s_bkt[10]);
-#pragma unroll 4
-    for (int i = tid; i < 4096; i += k_pf_nt) {
-        const uint32_t val = htbl[i];
-        if (val != 0xFFFFFFFFu) {
-            const uint32_t m = val & 0xFu;
-            const int b = (__popc(m) >= 2) ? 0 : __ffs(m);
-            const uint32_t pos = atomicAdd(&s_bkt[5 + b], 1u);
-            if (pos < 2048u) u_list[pos] = val;
+    uint32_t wpos[5];
+#pragma unroll
+    for (int k = 0; k < 5; ++k) {
+        wpos[k] = s_bkt[5 + k];
+        for (int w = 0; w < warp; ++w) wpos[k] += s_bkt[11 + w * 5 + k];
+    }
+    for (int it = 0; it < k_warp_slots; it += 32) {
+        const uint32_t val = htbl[w0 + it + lane];
+        const int b = bucket_of(val);
+#pragma unroll
+        for (int k = 0; k < 5; ++k) {
+            const uint32_t m = __ballot_sync(0xFFFFFFFFu, b == k);
+            if (b == k) {
+                const uint32_t pos = wpos[k] + static_cast<uint32_t>(__popc(m & lt_mask));
+                if (pos < 2048u) u_list[pos] = val;
+            }
+            wpos[k] += static_cast<uint32_t>(__popc(m));
         }
     }
     __syncthreads();
