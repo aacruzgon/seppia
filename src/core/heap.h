@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace seppia::cuda {
@@ -14,6 +15,11 @@ bool vmm_supported(int device = -1) noexcept;
 
 class Heap {
   public:
+    struct ShrinkTo {
+        Heap* heap = nullptr;
+        std::size_t target_bytes = 0;
+    };
+
     Heap() noexcept = default;
     ~Heap() noexcept;
 
@@ -27,6 +33,7 @@ class Heap {
     void reserve(std::size_t bytes);
     void grow(std::size_t target_bytes, std::size_t chunk_bytes = 0);
     void shrink(std::size_t target_bytes);
+    static void shrink_all(std::span<const ShrinkTo> targets);
     unsigned long long grow_shared(std::size_t target_bytes, std::size_t& chunk_bytes);
     void map_alias(unsigned long long handle, std::size_t bytes);
     std::size_t offset_of(unsigned long long handle) const noexcept;
@@ -56,7 +63,8 @@ class Heap {
     void ensure_reserved(std::size_t min_bytes);
     void* fallback_slab_alloc(std::size_t bytes, std::size_t align_bytes);
     void* bump_alloc(std::size_t bytes, std::size_t align_bytes, bool commit, const char* op);
-    void unmap_from(std::size_t keep_chunks, bool is_nothrow);
+    std::size_t keep_chunks_for(std::size_t target_bytes) const noexcept;
+    void unmap_from(std::size_t keep_chunks, bool is_nothrow, bool device_synced = false);
 
     std::uintptr_t base_ = 0;
     std::size_t reserved_bytes_ = 0;

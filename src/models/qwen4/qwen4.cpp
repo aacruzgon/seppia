@@ -164,9 +164,12 @@ void Weights::resize_tables(int target_slots, Stream stream) {
 }
 
 void Weights::unmap_planes(int target_slots) {
+    std::vector<cuda::Heap::ShrinkTo> targets;
+    targets.reserve(moe_cache_planes.size());
     for (MoeCachePlane& mp : moe_cache_planes) {
-        mp.heap.shrink(static_cast<std::size_t>(target_slots) * mp.stride_bytes);
+        targets.push_back({&mp.heap, static_cast<std::size_t>(target_slots) * mp.stride_bytes});
     }
+    cuda::Heap::shrink_all(targets);
 }
 
 bool Weights::map_planes(int target_slots, bool coarse) {
@@ -1578,13 +1581,16 @@ void Qwen4Runtime::shrink_kv_mapped(int target_tokens) {
     const KvLayoutBytes b = kv_layout_bytes(state_->kv_fmt, target_tokens, model_);
     const int prev_ctx = state_->mapped_ctx;
     cuda::sync_setup(stream_.get());
+    std::vector<cuda::Heap::ShrinkTo> targets;
+    targets.reserve(static_cast<std::size_t>(state_->num_full) * 4);
     for (int f = 0; f < state_->num_full; ++f) {
         const auto fi = static_cast<std::size_t>(f);
-        state_->kv_k_heaps[fi].shrink(b.k);
-        state_->kv_v_heaps[fi].shrink(b.v);
-        if (b.aux > 0) state_->kv_aux_heaps[fi].shrink(b.aux);
-        state_->qsa_pool_heaps[fi].shrink(b.pool);
+        targets.push_back({&state_->kv_k_heaps[fi], b.k});
+        targets.push_back({&state_->kv_v_heaps[fi], b.v});
+        if (b.aux > 0) targets.push_back({&state_->kv_aux_heaps[fi], b.aux});
+        targets.push_back({&state_->qsa_pool_heaps[fi], b.pool});
     }
+    cuda::Heap::shrink_all(targets);
     state_->mapped_ctx = target_tokens;
 
     const int prev_slots = weights_->moe_cache_live_slots;

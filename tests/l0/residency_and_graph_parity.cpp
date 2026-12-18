@@ -79,6 +79,50 @@ void verify_vmm_heap_residency(const GpuContext& ctx) {
     SEPPIA_TEST_EQ(heap.mapped_bytes(), std::size_t{0});
 }
 
+void verify_vmm_shrink_all(const GpuContext& ctx) {
+    constexpr std::size_t k_mib = std::size_t{1} << 20;
+    cuda::Heap a;
+    cuda::Heap b;
+    cuda::Heap idle;
+    a.reserve(16 * k_mib);
+    b.reserve(16 * k_mib);
+    idle.reserve(16 * k_mib);
+    if (a.is_fallback() || b.is_fallback() || idle.is_fallback()) return;
+    const std::size_t gran = a.granularity_bytes();
+    a.grow(4 * gran, gran);
+    b.grow(3 * gran, gran);
+    idle.grow(gran);
+
+    const std::size_t words = gran / sizeof(uint32_t);
+    std::vector<uint32_t> pat(words);
+    for (std::size_t i = 0; i < words; ++i) pat[i] = static_cast<uint32_t>(i * 2246822519u + 7u);
+    CUDA_CHECK(cudaMemcpyAsync(a.base(), pat.data(), gran, cudaMemcpyHostToDevice, ctx.stream.get()));
+    CUDA_CHECK(cudaMemcpyAsync(b.base(), pat.data(), gran, cudaMemcpyHostToDevice, ctx.stream.get()));
+
+    const std::array<cuda::Heap::ShrinkTo, 3> targets{{{&a, gran}, {&b, 2 * gran}, {&idle, 2 * gran}}};
+    cuda::Heap::shrink_all(targets);
+    SEPPIA_TEST_EQ(a.mapped_bytes(), gran);
+    SEPPIA_TEST_EQ(b.mapped_bytes(), 2 * gran);
+    SEPPIA_TEST_EQ(idle.mapped_bytes(), gran);
+
+    for (const cuda::Heap* h : {&a, &b}) {
+        std::vector<uint32_t> got(words, 0u);
+        CUDA_CHECK(cudaMemcpyAsync(got.data(), h->base(), gran, cudaMemcpyDeviceToHost, ctx.stream.get()));
+        ctx.sync();
+        SEPPIA_TEST_CHECK(got == pat);
+    }
+
+    cuda::Heap::shrink_all(targets);
+    SEPPIA_TEST_EQ(a.mapped_bytes(), gran);
+    SEPPIA_TEST_EQ(b.mapped_bytes(), 2 * gran);
+    a.grow(2 * gran);
+    SEPPIA_TEST_CHECK(a.mapped_bytes() >= 2 * gran);
+
+    a.release();
+    b.release();
+    idle.release();
+}
+
 void verify_vmm_alias_remap(const GpuContext& ctx) {
     constexpr std::size_t k_mib = std::size_t{1} << 20;
     constexpr std::size_t k_absent = static_cast<std::size_t>(-1);
@@ -330,12 +374,13 @@ int main() {
 
         VramScope vram;
         verify_vmm_heap_residency(ctx);
+        verify_vmm_shrink_all(ctx);
         verify_vmm_alias_remap(ctx);
         verify_graph_and_park_restore_parity(ctx);
         ctx.sync();
         vram.check_clean("residency_and_graph_parity");
 
-        std::printf("PASS residency_and_graph_parity: eager==graph (3x rel_l2=0), VMM grow/shrink/trim, alias remap, "
+        std::printf("PASS residency_and_graph_parity: eager==graph (3x rel_l2=0), VMM grow/shrink/trim, shrink_all, alias remap, "
                     "tier park->poison->restore parity, VramScope clean\n");
     });
 }

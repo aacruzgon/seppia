@@ -361,22 +361,40 @@ void Heap::grow(std::size_t target_bytes, std::size_t chunk_bytes) {
     }
 }
 
-void Heap::shrink(std::size_t target_bytes) {
-    if (is_fallback_ || handles_.empty()) return;
+std::size_t Heap::keep_chunks_for(std::size_t target_bytes) const noexcept {
     const std::size_t keep_bytes = std::max(target_bytes, used_bytes_);
     std::size_t keep_chunks = 0;
     std::size_t covered = 0;
     while (keep_chunks < chunk_bytes_.size() && covered < keep_bytes) {
         covered += chunk_bytes_[keep_chunks++];
     }
-    unmap_from(keep_chunks, false);
+    return keep_chunks;
 }
 
-void Heap::unmap_from(std::size_t keep_chunks, bool is_nothrow) {
+void Heap::shrink(std::size_t target_bytes) {
+    if (is_fallback_ || handles_.empty()) return;
+    unmap_from(keep_chunks_for(target_bytes), false);
+}
+
+void Heap::shrink_all(std::span<const ShrinkTo> targets) {
+    const auto unmaps = [](const ShrinkTo& t) noexcept {
+        const Heap& h = *t.heap;
+        return !h.is_fallback_ && h.keep_chunks_for(t.target_bytes) < h.handles_.size();
+    };
+    if (std::none_of(targets.begin(), targets.end(), unmaps)) return;
+    CUDA_CHECK(cudaDeviceSynchronize());  // perf-lint-ok: cold VMM teardown before cuMemUnmap
+    for (const ShrinkTo& t : targets) {
+        if (unmaps(t)) t.heap->unmap_from(t.heap->keep_chunks_for(t.target_bytes), false, true);
+    }
+}
+
+void Heap::unmap_from(std::size_t keep_chunks, bool is_nothrow, bool device_synced) {
     if (keep_chunks >= handles_.size()) return;
     const DriverLoad& dl = load_driver();
-    const cudaError_t sync_err = cudaDeviceSynchronize();  // perf-lint-ok: cold VMM teardown before cuMemUnmap
-    if (!is_nothrow) CUDA_CHECK(sync_err);
+    if (!device_synced) {
+        const cudaError_t sync_err = cudaDeviceSynchronize();  // perf-lint-ok: cold VMM teardown before cuMemUnmap
+        if (!is_nothrow) CUDA_CHECK(sync_err);
+    }
 
     std::size_t offset = 0;
     for (std::size_t i = 0; i < keep_chunks; ++i) offset += chunk_bytes_[i];
