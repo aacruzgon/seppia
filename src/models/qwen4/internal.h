@@ -430,6 +430,7 @@ struct State {
     std::size_t lend_ring_bytes = 0;
     int lend_decode_slots = 0;
     int lend_prefill_slots = 0;
+    int lend_base_prefill_slots = 0;
     std::size_t lend_aliased = 0;
     std::vector<LendChunk> lend_chunks;
     uint64_t lend_remaps = 0;
@@ -661,6 +662,8 @@ class Qwen4Runtime final : public ModelRuntime {
     bool borrow_prefill_vram();
     void return_prefill_vram();
     bool remap_lent_chunks();
+    bool lent_chunk_alive(const LendChunk& lc) const;
+    bool restack_lent_chunks();
     void regrow_moe_cache();
     int regrow_target_slots() const;
     int mapped_cache_slots() const noexcept;

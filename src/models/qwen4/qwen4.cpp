@@ -1589,7 +1589,7 @@ void Qwen4Runtime::shrink_kv_mapped(int target_tokens) {
 
     const int prev_slots = weights_->moe_cache_live_slots;
     if (state_->lent) return;
-    if (remap_lent_chunks()) {
+    if (restack_lent_chunks() || remap_lent_chunks()) {
         const int target = std::min(state_->lend_decode_slots, mapped_cache_slots());
         if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
     }
@@ -1704,6 +1704,7 @@ void Qwen4Runtime::setup_lending() {
     sc.full_mapped = !state_->lend_on;
     state_->lent = false;
     state_->lend_prefill_slots = prefill_slots;
+    state_->lend_base_prefill_slots = prefill_slots;
     state_->lend_decode_slots = decode_slots;
     state_->lend_aliased = next;
 }
@@ -1720,6 +1721,92 @@ bool Qwen4Runtime::borrow_prefill_vram() {
     return true;
 }
 
+bool Qwen4Runtime::lent_chunk_alive(const LendChunk& lc) const {
+    constexpr std::size_t k_absent = static_cast<std::size_t>(-1);
+    return state_->prefill_scratch.heap.offset_of(lc.handle) != k_absent ||
+           (state_->expert_stream && state_->expert_stream.aliases(lc.handle));
+}
+
+bool Qwen4Runtime::restack_lent_chunks() {
+    if (!state_->lend_on || state_->lent || state_->lend_chunks.empty() ||
+        state_->lend_prefill_slots >= state_->lend_base_prefill_slots) {
+        return false;
+    }
+    constexpr std::size_t k_absent = static_cast<std::size_t>(-1);
+    const std::size_t n_planes = weights_->moe_cache_planes.size();
+    std::vector<std::size_t> chunk_off(n_planes, k_absent);
+    std::vector<std::size_t> chunk_bytes(n_planes, 0);
+    std::size_t released = 0;
+    for (const LendChunk& lc : state_->lend_chunks) {
+        const MoeCachePlane& mp = weights_->moe_cache_planes[lc.plane];
+        const std::size_t off = mp.heap.offset_of(lc.handle);
+        if (off == k_absent || mp.stride_bytes == 0 || !lent_chunk_alive(lc) ||
+            chunk_off[lc.plane] != k_absent) {
+            return false;
+        }
+        chunk_off[lc.plane] = off;
+        chunk_bytes[lc.plane] = lc.bytes;
+        released += mp.heap.mapped_bytes() - (off + lc.bytes);
+    }
+    const auto plain_bytes = [&](std::size_t p, int slots) {
+        const MoeCachePlane& mp = weights_->moe_cache_planes[p];
+        const std::size_t gran = std::max<std::size_t>(mp.heap.granularity_bytes(), 1);
+        return math::align_up(static_cast<std::size_t>(slots) * mp.stride_bytes, gran);
+    };
+    const auto need_bytes = [&](int slots) {
+        int want = weights_->moe_cache_cap_slots;
+        for (std::size_t p = 0; p < n_planes; ++p) {
+            if (chunk_off[p] == k_absent) continue;
+            const MoeCachePlane& mp = weights_->moe_cache_planes[p];
+            want = std::min(want, static_cast<int>((plain_bytes(p, slots) + chunk_bytes[p]) / mp.stride_bytes));
+        }
+        std::size_t need = 0;
+        for (std::size_t p = 0; p < n_planes; ++p) {
+            const MoeCachePlane& mp = weights_->moe_cache_planes[p];
+            if (chunk_off[p] != k_absent) {
+                const std::size_t target = plain_bytes(p, slots);
+                need += target > chunk_off[p] ? target - chunk_off[p] : 0;
+            } else {
+                need += heap_grow_delta(mp.heap, static_cast<std::size_t>(want) * mp.stride_bytes);
+            }
+        }
+        return need;
+    };
+    std::size_t free_bytes = 0;
+    std::size_t total_bytes = 0;
+    CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+    const std::size_t avail = free_bytes + released > k_kv_grow_headroom_bytes
+                                  ? free_bytes + released - k_kv_grow_headroom_bytes
+                                  : 0;
+    int slots = state_->lend_base_prefill_slots;
+    while (slots > state_->lend_prefill_slots && need_bytes(slots) > avail) --slots;
+    if (slots <= state_->lend_prefill_slots) return false;
+
+    const int prev_prefill = state_->lend_prefill_slots;
+    if (weights_->moe_cache_live_slots > prev_prefill) weights_->resize_tables(prev_prefill, stream_.get());
+    cuda::sync_setup(stream_.get());
+    for (std::size_t p = 0; p < n_planes; ++p) {
+        if (chunk_off[p] != k_absent) weights_->moe_cache_planes[p].heap.shrink(chunk_off[p]);
+    }
+    try {
+        for (std::size_t p = 0; p < n_planes; ++p) {
+            MoeCachePlane& mp = weights_->moe_cache_planes[p];
+            if (chunk_off[p] != k_absent) {
+                mp.heap.grow(static_cast<std::size_t>(slots) * mp.stride_bytes, mp.chunk_bytes);
+            }
+        }
+    } catch (const std::exception& e) {
+        perf::state().note("prefill_lend", e.what());
+    }
+    const bool remapped = remap_lent_chunks();
+    char msg[160];
+    std::snprintf(msg, sizeof(msg),
+                  "qwen4: prefill slot lending: chunks re-stacked above the cache, prefills %d -> %d slots",
+                  prev_prefill, state_->lend_prefill_slots);
+    log::info(msg);
+    return remapped;
+}
+
 bool Qwen4Runtime::remap_lent_chunks() {
     if (!state_->lend_on || state_->lend_chunks.empty()) return false;
     constexpr std::size_t k_absent = static_cast<std::size_t>(-1);
@@ -1727,9 +1814,7 @@ bool Qwen4Runtime::remap_lent_chunks() {
     for (const LendChunk& lc : state_->lend_chunks) {
         MoeCachePlane& mp = weights_->moe_cache_planes[lc.plane];
         if (mp.heap.offset_of(lc.handle) != k_absent) continue;
-        const bool alive = state_->prefill_scratch.heap.offset_of(lc.handle) != k_absent ||
-                           (state_->expert_stream && state_->expert_stream.aliases(lc.handle));
-        if (!alive) continue;
+        if (!lent_chunk_alive(lc)) continue;
         try {
             mp.heap.map_alias(lc.handle, lc.bytes);
         } catch (const std::exception& e) {
