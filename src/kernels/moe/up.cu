@@ -240,6 +240,12 @@ moe_up_q8_multi_cpasync_kernel(const uint16_t* __restrict__ x, const int32_t* __
     const int l8 = lane & 7;
 
     pdl_wait();
+    {
+        const int nslots = m * k_topk;
+        const int lo = lane < nslots ? pdl_load_dep_i32(idx + lane) : -1;
+        const int hi = lane + 32 < nslots ? pdl_load_dep_i32(idx + lane + 32) : -1;
+        if (__ballot_sync(0xFFFFFFFFu, lo >= 0 || hi >= 0) == 0u) return;
+    }
     if (warp == 0) {
         auto* first_lo_slot = reinterpret_cast<uint8_t*>(s_w[0]);
         auto* hi_for_lo = reinterpret_cast<uint32_t*>(s_w[1]);
