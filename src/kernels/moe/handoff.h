@@ -32,6 +32,7 @@ struct Channel {
     bool promote = true;
     int gpu_fills = 0;
     int prefetch = 0;
+    bool admit = false;
     long long timeout_ns = 2000000000LL;
 
     bool active() const noexcept { return mailbox != nullptr && ctl != nullptr; }

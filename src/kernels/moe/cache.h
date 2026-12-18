@@ -35,6 +35,8 @@ struct Stats {
     unsigned long long misses = 0;
     unsigned long long fill_jobs = 0;
     unsigned long long prefetch_jobs = 0;
+    unsigned long long cpu_jobs = 0;
+    unsigned long long admit_rejects = 0;
 };
 
 struct Table {

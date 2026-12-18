@@ -116,6 +116,7 @@ __device__ __forceinline__ float lfu_bump(float key, float now, int uses) {
     return now + __logf(__expf(fmaxf(key - now, -80.0f)) + static_cast<float>(uses));
 }
 
+template <bool Admit>
 __global__ void __launch_bounds__(k_threads)
 publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
                const float* __restrict__ top_wts, const uint16_t* __restrict__ x, int tokens,
@@ -127,6 +128,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     __shared__ int promote_expert;
     __shared__ int pull_slot[k_max_experts];
     __shared__ int uses[k_max_experts];
+    __shared__ int pulls;
+    __shared__ int rejects;
     const int tid = static_cast<int>(threadIdx.x);
     const int lane = tid & 31;
     const int warp = tid >> 5;
@@ -145,6 +148,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         sh.cpu_entries = 0;
         sh.cpu_experts = 0;
         promote_expert = k_max_experts;
+        pulls = 0;
+        rejects = 0;
     }
     __syncthreads();
 
@@ -173,10 +178,9 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
     }
     const int live = static_cast<int>(t.ctl[3]);
     const int max_pulls = min(gpu_fills, sh.cpu_experts - 1);
-    int pulls = 0;
-    for (; pulls < max_pulls; ++pulls) {
+    for (int tries = 0; tries < max_pulls; ++tries) {
         unsigned long long ck = ~0ull;
-        if (tid < t.experts && sh.mask[tid] != 0u && pull_slot[tid] < 0) {
+        if (tid < t.experts && sh.mask[tid] != 0u && pull_slot[tid] == -1) {
             const uint32_t pref = lfu ? ~ordered_key(t.expert_key[tid]) : 0u;
             ck = (static_cast<unsigned long long>(32 - __popc(sh.mask[tid])) << 40) |
                  (static_cast<unsigned long long>(pref) << 8) | static_cast<unsigned>(tid);
@@ -188,13 +192,19 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
             const int e = static_cast<int>(ck & 0xffu);
             const int v = static_cast<int>(vk & 0xffffffffu);
             const int old = t.slot_expert[v];
-            if (old >= 0) t.expert_slot[old] = -1;
-            t.expert_slot[e] = v;
-            t.slot_expert[v] = e;
-            t.slot_stamp[v] = clock;
-            t.job_slot[pulls] = v;
-            t.job_expert[pulls] = e;
-            pull_slot[e] = v;
+            if (Admit && old >= 0 && t.expert_key[e] <= t.expert_key[old]) {
+                pull_slot[e] = -2;
+                ++rejects;
+            } else {
+                if (old >= 0) t.expert_slot[old] = -1;
+                t.expert_slot[e] = v;
+                t.slot_expert[v] = e;
+                t.slot_stamp[v] = clock;
+                t.job_slot[pulls] = v;
+                t.job_expert[pulls] = e;
+                pull_slot[e] = v;
+                ++pulls;
+            }
         }
         __syncthreads();
     }
@@ -275,6 +285,8 @@ publish_kernel(cache::Table t, int layer, const int32_t* __restrict__ top_idx,
         t.stats->hits += static_cast<unsigned long long>(n - sh.cpu_entries);
         t.stats->misses += static_cast<unsigned long long>(sh.cpu_entries);
         t.stats->fill_jobs += static_cast<unsigned long long>(pulls);
+        t.stats->cpu_jobs += static_cast<unsigned long long>(total);
+        if (Admit) t.stats->admit_rejects += static_cast<unsigned long long>(rejects);
         if (total > 0) {
             auto* req = reinterpret_cast<mb::Request*>(mailbox + layout.request);
             req->layer = layer;
@@ -411,9 +423,10 @@ void publish(const cache::Table& t, int layer, const int32_t* top_idx, const flo
                      ch.hidden > 0 && ch.hidden % mb::k_block_elems == 0 && ch.gpu_fills >= 0 &&
                      ch.gpu_fills <= k_max_gpu_fills,
                  "moe::handoff::publish: unsupported shape");
-    publish_kernel<<<1, k_threads, 0, stream>>>(t, layer, top_idx, top_wts, x_bf16, tokens, top_k,
-                                                gpu_idx, gpu_wts, split_idx, ch.mailbox, ch.ctl, ch.miss_stamp,
-                                                ch.hidden, ch.promote, ch.gpu_fills);
+    auto* kernel = ch.admit ? publish_kernel<true> : publish_kernel<false>;
+    kernel<<<1, k_threads, 0, stream>>>(t, layer, top_idx, top_wts, x_bf16, tokens, top_k, gpu_idx, gpu_wts,
+                                        split_idx, ch.mailbox, ch.ctl, ch.miss_stamp, ch.hidden, ch.promote,
+                                        ch.gpu_fills);
     CUDA_CHECK(cudaGetLastError());
 }
 

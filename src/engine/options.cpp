@@ -377,6 +377,9 @@ Options options_from_env(Options base) {
     if (!env::str("SEPPIA_MOE_LFU_PER_TOKEN").empty()) {
         base.moe_cache_lfu_per_token = parse_env_bool("SEPPIA_MOE_LFU_PER_TOKEN");
     }
+    if (!env::str("SEPPIA_MOE_ADMIT").empty()) {
+        base.moe_cache_admit = parse_env_bool("SEPPIA_MOE_ADMIT");
+    }
     if (!env::str("SEPPIA_PREFILL_LEND").empty()) {
         base.prefill_slot_lending = parse_env_bool("SEPPIA_PREFILL_LEND");
     }

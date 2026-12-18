@@ -89,6 +89,8 @@ std::unique_ptr<ModelRuntime> make_runtime(const RuntimeConfig& cfg, edit::Plan 
 void report_cache(const Weights& w, Stream stream) noexcept {
     if (stream == nullptr) return;
     kernels::moe::cache::Stats sum{};
+    double fill_mb = 0.0;
+    double cpu_mb = 0.0;
     int layers = 0;
     for (const LayerWeights& lw : w.layers) {
         if (!lw.moe.cache.is_backed()) continue;
@@ -99,15 +101,27 @@ void report_cache(const Weights& w, Stream stream) noexcept {
             return;
         }
         cuda::drain_teardown(stream);
+        std::size_t expert_bytes = 0;
+        for (int p = 0; p < lw.moe.cache.plane_count; ++p) expert_bytes += lw.moe.cache.planes[p].stride_bytes;
         sum.hits += s.hits;
         sum.misses += s.misses;
         sum.fill_jobs += s.fill_jobs;
         sum.prefetch_jobs += s.prefetch_jobs;
+        sum.cpu_jobs += s.cpu_jobs;
+        sum.admit_rejects += s.admit_rejects;
+        fill_mb += static_cast<double>(s.fill_jobs) * static_cast<double>(expert_bytes) / 1e6;
+        cpu_mb += static_cast<double>(s.cpu_jobs) * static_cast<double>(expert_bytes) / 1e6;
         ++layers;
     }
     const unsigned long long loads = sum.hits + sum.misses;
     if (layers == 0 || loads == 0) return;
     char msg[192];
+    char bytes_msg[256];
+    std::snprintf(bytes_msg, sizeof(bytes_msg),
+                  "qwen4: moe-cache bytes: %.1f MB PCIe-filled, %.1f MB on the CPU path (%llu CPU jobs), "
+                  "%llu fills refused by admission, %llu routed expert picks per layer",
+                  fill_mb, cpu_mb, sum.cpu_jobs, sum.admit_rejects,
+                  (sum.hits + sum.misses) / static_cast<unsigned long long>(layers));
     std::snprintf(msg, sizeof(msg),
                   "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, "
                   "%llu prefetches, %d layers)",
@@ -115,6 +129,7 @@ void report_cache(const Weights& w, Stream stream) noexcept {
                   sum.misses, sum.fill_jobs, sum.prefetch_jobs, layers);
     try {
         log::info(msg);
+        log::info(bytes_msg);
     } catch (...) {
     }
 }
@@ -526,22 +541,24 @@ void Qwen4Runtime::init_cpu_experts() {
     ch.gpu_fills = cfg_.cpu_expert_gpu_fills;
     ch.prefetch = cfg_.cpu_expert_prefetch;
     ch.promote = ch.gpu_fills == 0 && ch.prefetch == 0;
-    state_->cpu_channel = ch;
     const float lfu_decay = cfg_.moe_cache_lfu_decay;
     const float lfu_lambda =
         (lfu_decay > 0.0f && lfu_decay < 1.0f) ? -std::log(lfu_decay) : 0.0f;
+    ch.admit = cfg_.moe_cache_admit && ch.gpu_fills > 0 && lfu_lambda > 0.0f;
+    state_->cpu_channel = ch;
     for (LayerWeights& lw : weights_->layers) {
         if (lw.moe.cache.is_backed()) {
             lw.moe.cache.lfu_lambda = lfu_lambda;
             lw.moe.cache.lfu_per_token = cfg_.moe_cache_lfu_per_token;
         }
     }
-    char msg[192];
+    char msg[256];
     std::snprintf(msg, sizeof(msg),
                   "qwen4: CPU experts on %d cores (%d pinned), %d MoE layers, %d PCIe fills and %d "
-                  "next-layer prefetches per layer, %s victims",
+                  "next-layer prefetches per layer, %s victims%s",
                   state_->cpu_pool->threads(), state_->cpu_pool->pinned(), model_.num_layers,
-                  ch.gpu_fills, ch.prefetch, lfu_lambda > 0.0f ? "decayed-LFU" : "LRU");
+                  ch.gpu_fills, ch.prefetch, lfu_lambda > 0.0f ? "decayed-LFU" : "LRU",
+                  ch.admit ? ", fills admitted only above the victim's LFU count" : "");
     log::info(msg);
 }
 

@@ -161,6 +161,14 @@ void test_env_parsing() {
         SEPPIA_TEST_CHECK(options_from_env().moe_cache_lfu_per_token == tc.second);
     }
     {
+        test::ScopedEnv g("SEPPIA_MOE_ADMIT", nullptr);
+        SEPPIA_TEST_CHECK(!options_from_env().moe_cache_admit);
+    }
+    for (const std::pair<const char*, bool> tc : {std::pair{"0", false}, {"1", true}}) {
+        test::ScopedEnv g("SEPPIA_MOE_ADMIT", tc.first);
+        SEPPIA_TEST_EQ(options_from_env().moe_cache_admit, tc.second);
+    }
+    {
         test::ScopedEnv g("SEPPIA_SUFFIX_WIDE_BY_COUNT", nullptr);
         SEPPIA_TEST_CHECK(!options_from_env().drafter.suffix_wide_by_count.has_value());
     }

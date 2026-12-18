@@ -80,6 +80,7 @@ struct RuntimeConfig {
     int cpu_expert_prefetch = 1;
     float moe_cache_lfu_decay = 0.98f;
     bool moe_cache_lfu_per_token = false;
+    bool moe_cache_admit = false;
     std::optional<std::size_t> prefill_ring_bytes;
     int prefill_ring_groups = 0;
     bool prefill_fused_combine = false;

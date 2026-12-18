@@ -1,7 +1,10 @@
 #include "l0_common.h"
 
+#include "kernels/cpu/mailbox.h"
 #include "kernels/moe/cache.h"
+#include "kernels/moe/handoff.h"
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <set>
@@ -11,6 +14,7 @@ using namespace seppia;
 using namespace seppia::test::l0;
 namespace cache = seppia::kernels::moe::cache;
 namespace moe = seppia::kernels::moe;
+namespace handoff = seppia::kernels::moe::handoff;
 
 namespace {
 
@@ -314,6 +318,74 @@ void test_wide_fast_hit_and_miss() {
     SEPPIA_TEST_EQ(st.misses, 1ULL);
 }
 
+struct PublishRig {
+    static constexpr int k_hidden = 256;
+    static constexpr int k_top_k = 4;
+    Fixture fx;
+    cuda::DeviceBuffer mailbox{seppia::kernels::cpu::mailbox_layout(k_hidden).total_bytes};
+    DeviceArray<uint32_t> ctl{std::vector<uint32_t>(handoff::k_ctl_words, 0u)};
+    DeviceArray<uint16_t> x{std::vector<uint16_t>(k_hidden, 0u)};
+    DeviceArray<int32_t> gpu_idx{static_cast<std::size_t>(k_top_k)};
+    DeviceArray<float> gpu_wts{static_cast<std::size_t>(k_top_k)};
+    handoff::Channel ch{};
+
+    explicit PublishRig(bool admit) {
+        fx.t.lfu_lambda = -std::log(0.98f);
+        ch.mailbox = static_cast<std::byte*>(mailbox.data());
+        ch.ctl = ctl.get();
+        ch.hidden = k_hidden;
+        ch.experts = k_experts;
+        ch.promote = false;
+        ch.gpu_fills = 3;
+        ch.admit = admit;
+    }
+
+    void publish(const std::vector<int32_t>& experts) {
+        DeviceArray<int32_t> idx(experts);
+        DeviceArray<float> wts(std::vector<float>(experts.size(), 0.25f));
+        handoff::publish(fx.t, 0, idx.get(), wts.get(), x.get(), 1, k_top_k, gpu_idx.get(), gpu_wts.get(),
+                         nullptr, ch, fx.ctx.stream.get());
+        cache::fill(fx.t, fx.ctx.facts.sms, fx.ctx.stream.get());
+        fx.ctx.sync();
+    }
+};
+
+void test_publish_admission() {
+    const std::vector<int32_t> hot{0, 1, 2, 3};
+    const std::vector<int32_t> cold{5, 6, 7, 8};
+    for (const bool admit : {false, true}) {
+        PublishRig rig(admit);
+        for (int i = 0; i < 4; ++i) rig.publish(hot);
+        rig.publish(cold);
+        const cache::Stats s = rig.fx.stats();
+        const std::vector<int32_t> es = rig.fx.expert_slot();
+        SEPPIA_TEST_EQ(s.misses, 4ULL);
+        if (admit) {
+            SEPPIA_TEST_EQ(s.fill_jobs, 0ULL);
+            SEPPIA_TEST_EQ(s.admit_rejects, 3ULL);
+            SEPPIA_TEST_EQ(s.cpu_jobs, 4ULL);
+            for (int e = 0; e < k_slots; ++e) SEPPIA_TEST_EQ(es[e], e);
+            for (const int e : cold) SEPPIA_TEST_EQ(es[e], -1);
+        } else {
+            SEPPIA_TEST_EQ(s.fill_jobs, 3ULL);
+            SEPPIA_TEST_EQ(s.admit_rejects, 0ULL);
+            SEPPIA_TEST_EQ(s.cpu_jobs, 1ULL);
+            for (const int e : {5, 6, 7}) SEPPIA_TEST_CHECK(es[e] >= 1);
+            SEPPIA_TEST_EQ(es[8], -1);
+            SEPPIA_TEST_EQ(es[0], 0);
+        }
+        if (admit) {
+            for (int i = 0; i < 8; ++i) rig.publish(cold);
+            const std::vector<int32_t> later = rig.fx.expert_slot();
+            for (const int e : {5, 6, 7}) {
+                SEPPIA_TEST_CHECK(later[e] >= 1);
+                rig.fx.expect_slot_holds(later[e], e);
+            }
+            SEPPIA_TEST_EQ(later[8], -1);
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -326,5 +398,6 @@ int main() {
         test_split_tiles_preserves_cache(fx);
         test_resize_shrink_and_regrow(fx);
         test_wide_fast_hit_and_miss();
+        test_publish_admission();
     });
 }
