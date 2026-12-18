@@ -183,12 +183,32 @@ quantize_int4_g32_kernel(const __nv_bfloat16* __restrict__ w_bf16, int rows, int
     }
 }
 
+struct Int4G32Stage {
+    uint4 av;
+    uint4 bv;
+    uint2 sa;
+    uint2 sb;
+    uint4 xv[4];
+};
+
+struct Int4G128Stage {
+    uint4 av;
+    uint4 bv;
+    uint16_t sa;
+    uint16_t sb;
+    uint4 xv[4];
+};
+
+template <int SplitK>
+inline constexpr int k_int4_g32_depth = SplitK == 4 ? 2 : 1;
+
 template <int SplitK, bool AddToOut>
 __global__ void __launch_bounds__(SplitK * 32)
 int4_g32_gemv_bf16_kernel(const __nv_bfloat16* __restrict__ x, int m,
                           const uint32_t* __restrict__ qwords,
                           const uint16_t* __restrict__ scales_f16, int rows, int cols,
                           __nv_bfloat16* __restrict__ out) {
+    constexpr int k_depth = k_int4_g32_depth<SplitK>;
     const int tid = static_cast<int>(threadIdx.x);
     const int warp = tid >> 5;
     const int lane = tid & 31;
@@ -201,83 +221,88 @@ int4_g32_gemv_bf16_kernel(const __nv_bfloat16* __restrict__ x, int m,
     const bool valid_b = rb < rows;
     const bool lx = g < m;
     const int num_sg = cols >> 7;
+    const int n_mine = (num_sg > warp) ? (num_sg - warp + SplitK - 1) / SplitK : 0;
     const std::size_t row_words = static_cast<std::size_t>(cols >> 3);
     const std::size_t row_scales = static_cast<std::size_t>(cols >> 5);
     const uint32_t* qa_base = qwords + static_cast<std::size_t>(valid_a ? ra : 0) * row_words;
     const uint32_t* qb_base = qwords + static_cast<std::size_t>(valid_b ? rb : 0) * row_words;
     const uint16_t* sa_base = scales_f16 + static_cast<std::size_t>(valid_a ? ra : 0) * row_scales;
     const uint16_t* sb_base = scales_f16 + static_cast<std::size_t>(valid_b ? rb : 0) * row_scales;
-    const __nv_bfloat16* x_row =
-        x + static_cast<std::size_t>(lx ? g : 0) * static_cast<std::size_t>(cols);
+    const __nv_bfloat16* x_lane = x + static_cast<std::size_t>(lx ? g : 0) * static_cast<std::size_t>(cols) +
+                                  static_cast<std::size_t>(t) * 8u;
     const uint64_t wpol = seppia::kernels::l2::policy<seppia::kernels::l2::Evict::first>();
 
-    auto load_sg = [&](int sg, uint4& av, uint4& bv, uint2& sa_p, uint2& sb_p) {
+    auto load_stage = [&](int sg, Int4G32Stage& st) {
         const std::size_t w_off =
             static_cast<std::size_t>(sg) * 16u + static_cast<std::size_t>(t) * 4u;
-        av = valid_a
-                 ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
-                       qa_base + w_off, wpol)
-                 : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
-        bv = valid_b
-                 ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
-                       qb_base + w_off, wpol)
-                 : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
-        sa_p = valid_a ? __ldg(reinterpret_cast<const uint2*>(sa_base + static_cast<std::size_t>(sg) * 4u))
-                       : make_uint2(0u, 0u);
-        sb_p = valid_b ? __ldg(reinterpret_cast<const uint2*>(sb_base + static_cast<std::size_t>(sg) * 4u))
-                       : make_uint2(0u, 0u);
+        st.av = valid_a
+                    ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
+                          qa_base + w_off, wpol)
+                    : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
+        st.bv = valid_b
+                    ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
+                          qb_base + w_off, wpol)
+                    : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
+        st.sa = valid_a ? __ldg(reinterpret_cast<const uint2*>(sa_base + static_cast<std::size_t>(sg) * 4u))
+                        : make_uint2(0u, 0u);
+        st.sb = valid_b ? __ldg(reinterpret_cast<const uint2*>(sb_base + static_cast<std::size_t>(sg) * 4u))
+                        : make_uint2(0u, 0u);
+        const __nv_bfloat16* x_sg = x_lane + static_cast<std::size_t>(sg) * 128u;
+#pragma unroll
+        for (int s = 0; s < 4; ++s) {
+            st.xv[s] = lx ? __ldg(reinterpret_cast<const uint4*>(x_sg + s * 32))
+                          : make_uint4(0u, 0u, 0u, 0u);
+        }
     };
 
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    if (warp < num_sg) {
-        uint4 av, bv;
-        uint2 sa_p, sb_p;
-        load_sg(warp, av, bv, sa_p, sb_p);
-        for (int sg = warp; sg < num_sg; sg += SplitK) {
-            uint4 nav, nbv;
-            uint2 nsa_p = make_uint2(0u, 0u), nsb_p = make_uint2(0u, 0u);
-            const int nsg = sg + SplitK;
-            if (nsg < num_sg) load_sg(nsg, nav, nbv, nsa_p, nsb_p);
-
-            const uint32_t aw[4] = {av.x, av.y, av.z, av.w};
-            const uint32_t bw[4] = {bv.x, bv.y, bv.z, bv.w};
-            const float2 sa01 = __half22float2(*reinterpret_cast<const __half2*>(&sa_p.x));
-            const float2 sa23 = __half22float2(*reinterpret_cast<const __half2*>(&sa_p.y));
-            const float2 sb01 = __half22float2(*reinterpret_cast<const __half2*>(&sb_p.x));
-            const float2 sb23 = __half22float2(*reinterpret_cast<const __half2*>(&sb_p.y));
-            const float sa[4] = {sa01.x, sa01.y, sa23.x, sa23.y};
-            const float sb[4] = {sb01.x, sb01.y, sb23.x, sb23.y};
-            const __nv_bfloat16* x_sg =
-                x_row + static_cast<std::size_t>(sg) * 128u + static_cast<std::size_t>(t) * 8u;
-
+    auto consume_stage = [&](const Int4G32Stage& st) {
+        const uint32_t aw[4] = {st.av.x, st.av.y, st.av.z, st.av.w};
+        const uint32_t bw[4] = {st.bv.x, st.bv.y, st.bv.z, st.bv.w};
+        const float2 sa01 = __half22float2(*reinterpret_cast<const __half2*>(&st.sa.x));
+        const float2 sa23 = __half22float2(*reinterpret_cast<const __half2*>(&st.sa.y));
+        const float2 sb01 = __half22float2(*reinterpret_cast<const __half2*>(&st.sb.x));
+        const float2 sb23 = __half22float2(*reinterpret_cast<const __half2*>(&st.sb.y));
+        const float sa[4] = {sa01.x, sa01.y, sa23.x, sa23.y};
+        const float sb[4] = {sb01.x, sb01.y, sb23.x, sb23.y};
 #pragma unroll
-            for (int s = 0; s < 4; ++s) {
-                const uint4 xv = lx ? __ldg(reinterpret_cast<const uint4*>(x_sg + s * 32))
-                                    : make_uint4(0u, 0u, 0u, 0u);
-                float gacc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                const uint32_t af0[4] = {
-                    i4_byte_to_bf16x2(aw[s]), i4_byte_to_bf16x2(bw[s]),
-                    i4_byte_to_bf16x2(aw[s] >> 8), i4_byte_to_bf16x2(bw[s] >> 8),
-                };
-                seppia::kernels::mma_m16n8k16_bf16(gacc, af0, xv.x, xv.y);
-                const uint32_t af1[4] = {
-                    i4_byte_to_bf16x2(aw[s] >> 16), i4_byte_to_bf16x2(bw[s] >> 16),
-                    i4_byte_to_bf16x2(aw[s] >> 24), i4_byte_to_bf16x2(bw[s] >> 24),
-                };
-                seppia::kernels::mma_m16n8k16_bf16(gacc, af1, xv.z, xv.w);
-                if (valid_a) {
-                    acc[0] = fmaf(gacc[0], sa[s], acc[0]);
-                    acc[1] = fmaf(gacc[1], sa[s], acc[1]);
-                }
-                if (valid_b) {
-                    acc[2] = fmaf(gacc[2], sb[s], acc[2]);
-                    acc[3] = fmaf(gacc[3], sb[s], acc[3]);
-                }
+        for (int s = 0; s < 4; ++s) {
+            const uint4 xv = st.xv[s];
+            float gacc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            const uint32_t af0[4] = {
+                i4_byte_to_bf16x2(aw[s]), i4_byte_to_bf16x2(bw[s]),
+                i4_byte_to_bf16x2(aw[s] >> 8), i4_byte_to_bf16x2(bw[s] >> 8),
+            };
+            seppia::kernels::mma_m16n8k16_bf16(gacc, af0, xv.x, xv.y);
+            const uint32_t af1[4] = {
+                i4_byte_to_bf16x2(aw[s] >> 16), i4_byte_to_bf16x2(bw[s] >> 16),
+                i4_byte_to_bf16x2(aw[s] >> 24), i4_byte_to_bf16x2(bw[s] >> 24),
+            };
+            seppia::kernels::mma_m16n8k16_bf16(gacc, af1, xv.z, xv.w);
+            if (valid_a) {
+                acc[0] = fmaf(gacc[0], sa[s], acc[0]);
+                acc[1] = fmaf(gacc[1], sa[s], acc[1]);
             }
-            av = nav;
-            bv = nbv;
-            sa_p = nsa_p;
-            sb_p = nsb_p;
+            if (valid_b) {
+                acc[2] = fmaf(gacc[2], sb[s], acc[2]);
+                acc[3] = fmaf(gacc[3], sb[s], acc[3]);
+            }
+        }
+    };
+
+    Int4G32Stage ring[k_depth];
+#pragma unroll
+    for (int u = 0; u < k_depth; ++u) {
+        if (u < n_mine) load_stage(warp + u * SplitK, ring[u]);
+    }
+    for (int j0 = 0; j0 < n_mine; j0 += k_depth) {
+#pragma unroll
+        for (int u = 0; u < k_depth; ++u) {
+            const int j = j0 + u;
+            if (j < n_mine) {
+                consume_stage(ring[u]);
+                if (j + k_depth < n_mine) load_stage(warp + (j + k_depth) * SplitK, ring[u]);
+            }
         }
     }
 
@@ -326,73 +351,82 @@ int4_gemv_bf16_kernel(const __nv_bfloat16* __restrict__ x, int m,
     const bool valid_b = rb < rows;
     const bool lx = g < m;
     const int num_groups = cols >> 7;
+    const int n_mine = (num_groups > warp) ? (num_groups - warp + SplitK - 1) / SplitK : 0;
     const std::size_t row_words = static_cast<std::size_t>(cols >> 3);
     const uint32_t* qa_base = qwords + static_cast<std::size_t>(valid_a ? ra : 0) * row_words;
     const uint32_t* qb_base = qwords + static_cast<std::size_t>(valid_b ? rb : 0) * row_words;
     const uint16_t* sa_base = scales_f16 + static_cast<std::size_t>(valid_a ? ra : 0) * num_groups;
     const uint16_t* sb_base = scales_f16 + static_cast<std::size_t>(valid_b ? rb : 0) * num_groups;
-    const __nv_bfloat16* x_row = x + static_cast<std::size_t>(lx ? g : 0) * static_cast<std::size_t>(cols);
+    const __nv_bfloat16* x_lane = x + static_cast<std::size_t>(lx ? g : 0) * static_cast<std::size_t>(cols) +
+                                  static_cast<std::size_t>(t) * 32u;
     const uint64_t wpol = seppia::kernels::l2::policy<seppia::kernels::l2::Evict::first>();
 
-    auto load_grp = [&](int grp, uint4& av, uint4& bv, float& sa, float& sb) {
+    auto load_stage = [&](int grp, Int4G128Stage& st) {
         const std::size_t w_off =
             static_cast<std::size_t>(grp) * 16u + static_cast<std::size_t>(t) * 4u;
-        av = valid_a
-                 ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
-                       qa_base + w_off, wpol)
-                 : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
-        bv = valid_b
-                 ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
-                       qb_base + w_off, wpol)
-                 : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
-        sa = valid_a ? __half2float(__ushort_as_half(__ldg(sa_base + grp))) : 0.0f;
-        sb = valid_b ? __half2float(__ushort_as_half(__ldg(sb_base + grp))) : 0.0f;
+        st.av = valid_a
+                    ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
+                          qa_base + w_off, wpol)
+                    : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
+        st.bv = valid_b
+                    ? seppia::kernels::l2::ld_stream<seppia::kernels::l2::Evict::first>(
+                          qb_base + w_off, wpol)
+                    : make_uint4(0x88888888u, 0x88888888u, 0x88888888u, 0x88888888u);
+        st.sa = valid_a ? __ldg(sa_base + grp) : static_cast<uint16_t>(0u);
+        st.sb = valid_b ? __ldg(sb_base + grp) : static_cast<uint16_t>(0u);
+        const __nv_bfloat16* x_grp = x_lane + static_cast<std::size_t>(grp) * 128u;
+#pragma unroll
+        for (int s = 0; s < 4; ++s) {
+            st.xv[s] = lx ? __ldg(reinterpret_cast<const uint4*>(x_grp + s * 8))
+                          : make_uint4(0u, 0u, 0u, 0u);
+        }
     };
 
     float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    if (warp < num_groups) {
-        uint4 av, bv;
-        float sa, sb;
-        load_grp(warp, av, bv, sa, sb);
-        for (int grp = warp; grp < num_groups; grp += SplitK) {
-            uint4 nav, nbv;
-            float nsa = 0.0f, nsb = 0.0f;
-            const int ngrp = grp + SplitK;
-            if (ngrp < num_groups) load_grp(ngrp, nav, nbv, nsa, nsb);
-
-            const uint32_t aw[4] = {av.x, av.y, av.z, av.w};
-            const uint32_t bw[4] = {bv.x, bv.y, bv.z, bv.w};
-            const __nv_bfloat16* x_grp =
-                x_row + static_cast<std::size_t>(grp) * 128u + static_cast<std::size_t>(t) * 32u;
-
-            float gacc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    auto consume_stage = [&](const Int4G128Stage& st) {
+        const uint32_t aw[4] = {st.av.x, st.av.y, st.av.z, st.av.w};
+        const uint32_t bw[4] = {st.bv.x, st.bv.y, st.bv.z, st.bv.w};
+        const float sa = valid_a ? __half2float(__ushort_as_half(st.sa)) : 0.0f;
+        const float sb = valid_b ? __half2float(__ushort_as_half(st.sb)) : 0.0f;
+        float gacc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 #pragma unroll
-            for (int s = 0; s < 4; ++s) {
-                const uint4 xv = lx ? __ldg(reinterpret_cast<const uint4*>(x_grp + s * 8))
-                                    : make_uint4(0u, 0u, 0u, 0u);
-                const uint32_t af0[4] = {
-                    i4_byte_to_bf16x2(aw[s]), i4_byte_to_bf16x2(bw[s]),
-                    i4_byte_to_bf16x2(aw[s] >> 8), i4_byte_to_bf16x2(bw[s] >> 8),
-                };
-                seppia::kernels::mma_m16n8k16_bf16(gacc, af0, xv.x, xv.y);
-                const uint32_t af1[4] = {
-                    i4_byte_to_bf16x2(aw[s] >> 16), i4_byte_to_bf16x2(bw[s] >> 16),
-                    i4_byte_to_bf16x2(aw[s] >> 24), i4_byte_to_bf16x2(bw[s] >> 24),
-                };
-                seppia::kernels::mma_m16n8k16_bf16(gacc, af1, xv.z, xv.w);
+        for (int s = 0; s < 4; ++s) {
+            const uint4 xv = st.xv[s];
+            const uint32_t af0[4] = {
+                i4_byte_to_bf16x2(aw[s]), i4_byte_to_bf16x2(bw[s]),
+                i4_byte_to_bf16x2(aw[s] >> 8), i4_byte_to_bf16x2(bw[s] >> 8),
+            };
+            seppia::kernels::mma_m16n8k16_bf16(gacc, af0, xv.x, xv.y);
+            const uint32_t af1[4] = {
+                i4_byte_to_bf16x2(aw[s] >> 16), i4_byte_to_bf16x2(bw[s] >> 16),
+                i4_byte_to_bf16x2(aw[s] >> 24), i4_byte_to_bf16x2(bw[s] >> 24),
+            };
+            seppia::kernels::mma_m16n8k16_bf16(gacc, af1, xv.z, xv.w);
+        }
+        if (valid_a) {
+            acc[0] = fmaf(gacc[0], sa, acc[0]);
+            acc[1] = fmaf(gacc[1], sa, acc[1]);
+        }
+        if (valid_b) {
+            acc[2] = fmaf(gacc[2], sb, acc[2]);
+            acc[3] = fmaf(gacc[3], sb, acc[3]);
+        }
+    };
+
+    constexpr int k_depth = 1;
+    Int4G128Stage ring[k_depth];
+#pragma unroll
+    for (int u = 0; u < k_depth; ++u) {
+        if (u < n_mine) load_stage(warp + u * SplitK, ring[u]);
+    }
+    for (int j0 = 0; j0 < n_mine; j0 += k_depth) {
+#pragma unroll
+        for (int u = 0; u < k_depth; ++u) {
+            const int j = j0 + u;
+            if (j < n_mine) {
+                consume_stage(ring[u]);
+                if (j + k_depth < n_mine) load_stage(warp + (j + k_depth) * SplitK, ring[u]);
             }
-            if (valid_a) {
-                acc[0] = fmaf(gacc[0], sa, acc[0]);
-                acc[1] = fmaf(gacc[1], sa, acc[1]);
-            }
-            if (valid_b) {
-                acc[2] = fmaf(gacc[2], sb, acc[2]);
-                acc[3] = fmaf(gacc[3], sb, acc[3]);
-            }
-            av = nav;
-            bv = nbv;
-            sa = nsa;
-            sb = nsb;
         }
     }
 
@@ -1322,6 +1356,59 @@ s8tc_q6k_hot_tail_topk_kernel(const S8tcQ6KTileView* __restrict__ w_tiles,
     }
 }
 
+__device__ __forceinline__ void q4_half_exchange(float& v, int32_t& id, int j, bool keep_better) {
+    const float ov = __shfl_xor_sync(0xFFFFFFFFu, v, j);
+    const int32_t oi = __shfl_xor_sync(0xFFFFFFFFu, id, j);
+    const bool other_better = seppia::kernels::common::topk_better(ov, oi, v, id);
+    if (other_better == keep_better) {
+        v = ov;
+        id = oi;
+    }
+}
+
+__device__ __forceinline__ void q4_half_sort16_desc(float& v, int32_t& id, int ri) {
+#pragma unroll
+    for (int k = 2; k <= 16; k <<= 1) {
+#pragma unroll
+        for (int j = k >> 1; j > 0; j >>= 1) {
+            q4_half_exchange(v, id, j, ((ri & j) == 0) == ((ri & k) == 0));
+        }
+    }
+}
+
+__device__ __forceinline__ void q4_half_merge16_desc(float& v, int32_t& id, int ri) {
+#pragma unroll
+    for (int j = 8; j > 0; j >>= 1) q4_half_exchange(v, id, j, (ri & j) == 0);
+}
+
+__device__ __forceinline__ uint2 load_q4_lane(const uint2* p, uint64_t wpol) {
+    uint2 q;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
+    if constexpr (seppia::kernels::l2::k_hinted<seppia::kernels::l2::Evict::first>) {
+        asm volatile("ld.global.nc.L1::no_allocate.L2::cache_hint.v2.u32 {%0,%1}, [%2], %3;"
+                     : "=r"(q.x), "=r"(q.y)
+                     : "l"(p), "l"(wpol));
+    } else {
+        q = __ldg(p);
+    }
+#else
+    (void)wpol;
+    q = __ldg(p);
+#endif
+    return q;
+}
+
+template <int k_wblk>
+__device__ __forceinline__ void load_q4_warp_slice(const Q4RowTile64* __restrict__ rt, int blk0,
+                                                   int lane, int rg, uint64_t wpol,
+                                                   uint2 (&q)[k_wblk], uint32_t (&d)[k_wblk]) {
+#pragma unroll
+    for (int i = 0; i < k_wblk; ++i) {
+        q[i] = load_q4_lane(&rt->q[blk0 + i][lane], wpol);
+        d[i] = __ldg(&rt->d[blk0 + i][rg]);
+    }
+}
+
 template <int M, int MaxBlocks>
 __global__ void __launch_bounds__(128, 4)
 q4_topk_mma_kernel(const Q4RowTile64* __restrict__ q4_tiles, int cols, int prefix_vocab, int top_k,
@@ -1330,6 +1417,8 @@ q4_topk_mma_kernel(const Q4RowTile64* __restrict__ q4_tiles, int cols, int prefi
                    int total_chunks) {
     constexpr int k_warps = 4;
     constexpr int k_threads = k_warps * 32;
+    constexpr int k_wblk = MaxBlocks / k_warps;
+    static_assert(MaxBlocks % k_warps == 0);
     __shared__ int32_t sm_qs[MaxBlocks][M][9];
     __shared__ float sm_d[MaxBlocks][M];
     __shared__ float sm_red[2][k_warps][M][17];
@@ -1339,6 +1428,22 @@ q4_topk_mma_kernel(const Q4RowTile64* __restrict__ q4_tiles, int cols, int prefi
     __shared__ int32_t sm_kth_i[M];
 
     const int tid = static_cast<int>(threadIdx.x);
+    const int warp = tid >> 5;
+    const int lane = tid & 31;
+    const int rg = lane >> 2;
+    const int t = lane & 3;
+    const int blk0 = warp * k_wblk;
+    const int n_tiles = (prefix_vocab + 15) >> 4;
+    const int tile_stride = static_cast<int>(gridDim.x);
+    const uint64_t wpol = seppia::kernels::l2::policy<seppia::kernels::l2::Evict::first>();
+
+    uint2 q_reg[k_wblk];
+    uint32_t d_reg[k_wblk];
+    int tile_idx = static_cast<int>(blockIdx.x);
+    if (tile_idx < n_tiles) {
+        load_q4_warp_slice<k_wblk>(q4_tiles + tile_idx, blk0, lane, rg, wpol, q_reg, d_reg);
+    }
+
     const int nblocks = cols >> 5;
     for (int i = tid; i < M * nblocks * 8; i += k_threads) {
         const int m = i / (nblocks * 8);
@@ -1362,80 +1467,45 @@ q4_topk_mma_kernel(const Q4RowTile64* __restrict__ q4_tiles, int cols, int prefi
     }
     __syncthreads();
 
-    const int warp = tid >> 5;
-    const int lane = tid & 31;
-    const int rg = lane >> 2;
-    const int t = lane & 3;
     const int col0 = 2 * t;
     const int col1 = col0 + 1;
-    const int blk0 = (warp * nblocks) >> 2;
-    const int blk1 = ((warp + 1) * nblocks) >> 2;
-    const int n_tiles = (prefix_vocab + 15) >> 4;
-    const int tile_stride = static_cast<int>(gridDim.x);
-    const uint64_t wpol = seppia::kernels::l2::policy<seppia::kernels::l2::Evict::first>();
     const int mi = tid >> 4;
     const int ri = tid & 15;
     const int half_w = (tid >> 4) & 1;
 
-    int iter = 0;
-    for (int tile_idx = static_cast<int>(blockIdx.x); tile_idx < n_tiles;
-         tile_idx += tile_stride, ++iter) {
-        const Q4RowTile64* rt = q4_tiles + tile_idx;
+    for (int iter = 0; tile_idx < n_tiles; tile_idx += tile_stride, ++iter) {
         float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+#pragma unroll
+        for (int i = 0; i < k_wblk; ++i) {
+            const int blk = blk0 + i;
+            const uint2 q_cur = q_reg[i];
+            const uint32_t d_cur = d_reg[i];
+            const uint32_t a[4] = {
+                static_cast<uint32_t>(
+                    __vsub4(static_cast<int>((q_cur.x >> 0) & 0x0F0F0F0Fu), 0x08080808)),
+                static_cast<uint32_t>(
+                    __vsub4(static_cast<int>((q_cur.y >> 0) & 0x0F0F0F0Fu), 0x08080808)),
+                static_cast<uint32_t>(
+                    __vsub4(static_cast<int>((q_cur.x >> 4) & 0x0F0F0F0Fu), 0x08080808)),
+                static_cast<uint32_t>(
+                    __vsub4(static_cast<int>((q_cur.y >> 4) & 0x0F0F0F0Fu), 0x08080808)),
+            };
+            const uint32_t b0 = (rg < M) ? static_cast<uint32_t>(sm_qs[blk][rg][t]) : 0u;
+            const uint32_t b1 = (rg < M) ? static_cast<uint32_t>(sm_qs[blk][rg][4 + t]) : 0u;
+            int32_t d_int[4] = {0, 0, 0, 0};
+            seppia::kernels::mma_m16n8k32_s8(d_int, a, b0, b1);
 
-        auto load_q_vec = [&](int blk) -> uint2 {
-            uint2 q;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= 800
-            if constexpr (seppia::kernels::l2::k_hinted<seppia::kernels::l2::Evict::first>) {
-                asm volatile("ld.global.nc.L1::no_allocate.L2::cache_hint.v2.u32 {%0,%1}, [%2], %3;"
-                             : "=r"(q.x), "=r"(q.y)
-                             : "l"(&rt->q[blk][lane]), "l"(wpol));
-            } else {
-                q = __ldg(&rt->q[blk][lane]);
-            }
-#else
-            (void)wpol;
-            q = __ldg(&rt->q[blk][lane]);
-#endif
-            return q;
-        };
-
-        if (blk0 < blk1) {
-            uint2 q_cur = load_q_vec(blk0);
-            uint32_t d_cur = __ldg(&rt->d[blk0][rg]);
-#pragma unroll 4
-            for (int blk = blk0; blk < blk1; ++blk) {
-                uint2 q_next{};
-                uint32_t d_next = 0u;
-                if (blk + 1 < blk1) {
-                    q_next = load_q_vec(blk + 1);
-                    d_next = __ldg(&rt->d[blk + 1][rg]);
-                }
-                const uint32_t a[4] = {
-                    static_cast<uint32_t>(
-                        __vsub4(static_cast<int>((q_cur.x >> 0) & 0x0F0F0F0Fu), 0x08080808)),
-                    static_cast<uint32_t>(
-                        __vsub4(static_cast<int>((q_cur.y >> 0) & 0x0F0F0F0Fu), 0x08080808)),
-                    static_cast<uint32_t>(
-                        __vsub4(static_cast<int>((q_cur.x >> 4) & 0x0F0F0F0Fu), 0x08080808)),
-                    static_cast<uint32_t>(
-                        __vsub4(static_cast<int>((q_cur.y >> 4) & 0x0F0F0F0Fu), 0x08080808)),
-                };
-                const uint32_t b0 = (rg < M) ? static_cast<uint32_t>(sm_qs[blk][rg][t]) : 0u;
-                const uint32_t b1 = (rg < M) ? static_cast<uint32_t>(sm_qs[blk][rg][4 + t]) : 0u;
-                int32_t d_int[4] = {0, 0, 0, 0};
-                seppia::kernels::mma_m16n8k32_s8(d_int, a, b0, b1);
-
-                const float2 dw = __half22float2(*reinterpret_cast<const __half2*>(&d_cur));
-                const float xd0 = (col0 < M) ? sm_d[blk][col0] : 0.0f;
-                const float xd1 = (col1 < M) ? sm_d[blk][col1] : 0.0f;
-                acc0 = fmaf(dw.x * xd0, static_cast<float>(d_int[0]), acc0);
-                acc1 = fmaf(dw.x * xd1, static_cast<float>(d_int[1]), acc1);
-                acc2 = fmaf(dw.y * xd0, static_cast<float>(d_int[2]), acc2);
-                acc3 = fmaf(dw.y * xd1, static_cast<float>(d_int[3]), acc3);
-                q_cur = q_next;
-                d_cur = d_next;
-            }
+            const float2 dw = __half22float2(*reinterpret_cast<const __half2*>(&d_cur));
+            const float xd0 = (col0 < M) ? sm_d[blk][col0] : 0.0f;
+            const float xd1 = (col1 < M) ? sm_d[blk][col1] : 0.0f;
+            acc0 = fmaf(dw.x * xd0, static_cast<float>(d_int[0]), acc0);
+            acc1 = fmaf(dw.x * xd1, static_cast<float>(d_int[1]), acc1);
+            acc2 = fmaf(dw.y * xd0, static_cast<float>(d_int[2]), acc2);
+            acc3 = fmaf(dw.y * xd1, static_cast<float>(d_int[3]), acc3);
+        }
+        const int next_tile = tile_idx + tile_stride;
+        if (next_tile < n_tiles) {
+            load_q4_warp_slice<k_wblk>(q4_tiles + next_tile, blk0, lane, rg, wpol, q_reg, d_reg);
         }
 
         const int st = iter & 1;
@@ -1460,19 +1530,27 @@ q4_topk_mma_kernel(const Q4RowTile64* __restrict__ q4_tiles, int cols, int prefi
             active && seppia::kernels::common::topk_better(sum, row_id, sm_kth_v[mi], sm_kth_i[mi]);
         const uint32_t hit = __ballot_sync(0xFFFFFFFFu, beat);
         if (hit != 0u) {
-            if (active) sm_red[st][0][mi][ri] = sum;
+            float cv = beat ? sum : -INFINITY;
+            int32_t ci = beat ? row_id : 0x7FFFFFFF;
+            q4_half_sort16_desc(cv, ci, ri);
+            const bool m_ok = mi < M;
+            const int rev = 15 - ri;
+            const bool has_rev = m_ok && rev < top_k;
+            const float ev = has_rev ? sm_vals[m_ok ? mi : 0][rev] : -INFINITY;
+            const int32_t ei = has_rev ? sm_ids[m_ok ? mi : 0][rev] : 0x7FFFFFFF;
+            if (seppia::kernels::common::topk_better(ev, ei, cv, ci)) {
+                cv = ev;
+                ci = ei;
+            }
+            q4_half_merge16_desc(cv, ci, ri);
             __syncwarp();
-            const uint32_t m_bits = (hit >> (half_w * 16)) & 0xFFFFu;
-            if (ri == 0 && m_bits != 0u) {
-                uint32_t bits = m_bits;
-                while (bits != 0u) {
-                    const int k = __ffs(static_cast<int>(bits)) - 1;
-                    bits &= (bits - 1u);
-                    seppia::kernels::common::insert_topk_smem(sm_vals[mi], sm_ids[mi], top_k,
-                                                              sm_red[st][0][mi][k], r0 + k);
-                }
-                sm_kth_v[mi] = sm_vals[mi][top_k - 1];
-                sm_kth_i[mi] = sm_ids[mi][top_k - 1];
+            if (m_ok && ri < top_k) {
+                sm_vals[mi][ri] = cv;
+                sm_ids[mi][ri] = ci;
+            }
+            if (m_ok && ri == top_k - 1) {
+                sm_kth_v[mi] = cv;
+                sm_kth_i[mi] = ci;
             }
         }
     }
@@ -1930,8 +2008,8 @@ block_attention_mma_kernel(const __nv_bfloat16* __restrict__ q,
     }
 
     __shared__ __align__(16) uint16_t sm_q[k_attn_q_tile * HeadDim];
-    __shared__ __align__(16) uint16_t sm_k[k_attn_bc * HeadDim];
-    __shared__ __align__(16) uint16_t sm_v[k_attn_bc * HeadDim];
+    __shared__ __align__(16) uint16_t sm_k[2][k_attn_bc * HeadDim];
+    __shared__ __align__(16) uint16_t sm_v[2][k_attn_bc * HeadDim];
 
     const int q_dim = q_heads * HeadDim;
     const int kv_dim = kv_heads * HeadDim;
@@ -1989,53 +2067,65 @@ block_attention_mma_kernel(const __nv_bfloat16* __restrict__ q,
     const int row_in_step = tid / k_dch;
     const int ch = tid - row_in_step * k_dch;
 
-    for (int64_t t0 = t_begin; t0 < t_end; t0 += k_attn_bc) {
+    int64_t issue_t0 = t_begin;
+    auto issue_tile = [&](int buf) {
+        if (issue_t0 < t_end) {
 #pragma unroll
-        for (int s = 0; s < k_load_steps; ++s) {
-            const int kr = s * k_rows_per_step + row_in_step;
-            const int64_t t = t0 + static_cast<int64_t>(kr);
-            const bool valid_row = (t < t_end);
-            const __nv_bfloat16* k_src = k_blk;
-            const __nv_bfloat16* v_src = v_blk;
-            if (valid_row) {
-                if (t < ctx_count_all) {
-                    int64_t slot = tile_slot0 + static_cast<int64_t>(kr);
-                    if (ring_slots >= k_attn_bc) {
-                        if (slot >= ring_slots) slot -= ring_slots;
+            for (int s = 0; s < k_load_steps; ++s) {
+                const int kr = s * k_rows_per_step + row_in_step;
+                const int64_t t = issue_t0 + static_cast<int64_t>(kr);
+                const bool valid_row = (t < t_end);
+                const __nv_bfloat16* k_src = k_blk;
+                const __nv_bfloat16* v_src = v_blk;
+                if (valid_row) {
+                    if (t < ctx_count_all) {
+                        int64_t slot = tile_slot0 + static_cast<int64_t>(kr);
+                        if (ring_slots >= k_attn_bc) {
+                            if (slot >= ring_slots) slot -= ring_slots;
+                        } else {
+                            slot %= static_cast<int64_t>(ring_slots);
+                        }
+                        const std::size_t off =
+                            static_cast<std::size_t>(slot) * static_cast<std::size_t>(kv_dim) +
+                            static_cast<std::size_t>(kvh) * HeadDim + static_cast<std::size_t>(ch * 8);
+                        k_src = k_ring + off;
+                        v_src = v_ring + off;
                     } else {
-                        slot %= static_cast<int64_t>(ring_slots);
+                        const int64_t bi = t - ctx_count_all;
+                        const std::size_t off =
+                            static_cast<std::size_t>(bi) * static_cast<std::size_t>(kv_dim) +
+                            static_cast<std::size_t>(kvh) * HeadDim + static_cast<std::size_t>(ch * 8);
+                        k_src = k_blk + off;
+                        v_src = v_blk + off;
                     }
-                    const std::size_t off =
-                        static_cast<std::size_t>(slot) * static_cast<std::size_t>(kv_dim) +
-                        static_cast<std::size_t>(kvh) * HeadDim + static_cast<std::size_t>(ch * 8);
-                    k_src = k_ring + off;
-                    v_src = v_ring + off;
+                }
+                const int nbytes = valid_row ? 16 : 0;
+                seppia::kernels::cp_async16(
+                    sm_k[buf] + seppia::kernels::swizzle_chunk<k_dch>(kr, ch), k_src, nbytes);
+                seppia::kernels::cp_async16(
+                    sm_v[buf] + seppia::kernels::swizzle_chunk<k_dch>(kr, ch), v_src, nbytes);
+            }
+            if (issue_t0 + k_attn_bc < ctx_count_all) {
+                if (ring_slots >= k_attn_bc) {
+                    tile_slot0 += k_attn_bc;
+                    if (tile_slot0 >= ring_slots) tile_slot0 -= ring_slots;
                 } else {
-                    const int64_t bi = t - ctx_count_all;
-                    const std::size_t off =
-                        static_cast<std::size_t>(bi) * static_cast<std::size_t>(kv_dim) +
-                        static_cast<std::size_t>(kvh) * HeadDim + static_cast<std::size_t>(ch * 8);
-                    k_src = k_blk + off;
-                    v_src = v_blk + off;
+                    tile_slot0 = (k_min_all + issue_t0 + k_attn_bc) % static_cast<int64_t>(ring_slots);
                 }
             }
-            const int nbytes = valid_row ? 16 : 0;
-            seppia::kernels::cp_async16(
-                sm_k + seppia::kernels::swizzle_chunk<k_dch>(kr, ch), k_src, nbytes);
-            seppia::kernels::cp_async16(
-                sm_v + seppia::kernels::swizzle_chunk<k_dch>(kr, ch), v_src, nbytes);
         }
         seppia::kernels::cp_async_commit();
-        if (t0 + k_attn_bc < ctx_count_all) {
-            if (ring_slots >= k_attn_bc) {
-                tile_slot0 += k_attn_bc;
-                if (tile_slot0 >= ring_slots) tile_slot0 -= ring_slots;
-            } else {
-                tile_slot0 = (k_min_all + t0 + k_attn_bc) % static_cast<int64_t>(ring_slots);
-            }
-        }
-        seppia::kernels::cp_async_wait<0>();
+        issue_t0 += k_attn_bc;
+    };
+
+    issue_tile(0);
+    int buf = 0;
+    for (int64_t t0 = t_begin; t0 < t_end; t0 += k_attn_bc, buf ^= 1) {
+        issue_tile(buf ^ 1);
+        seppia::kernels::cp_async_wait<1>();
         __syncthreads();
+        const uint16_t* tk = sm_k[buf];
+        const uint16_t* tv = sm_v[buf];
 
         float sc[2][4] = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}};
 #pragma unroll
@@ -2046,7 +2136,7 @@ block_attention_mma_kernel(const __nv_bfloat16* __restrict__ q,
                                                                  kk * 2 + (lane >> 4)));
             uint32_t kb[4];
             seppia::kernels::ldmatrix_x4(
-                kb, sm_k + seppia::kernels::swizzle_chunk<k_dch>((lane & 7) + ((lane >> 4) << 3),
+                kb, tk + seppia::kernels::swizzle_chunk<k_dch>((lane & 7) + ((lane >> 4) << 3),
                                                                  kk * 2 + ((lane >> 3) & 1)));
             seppia::kernels::mma_m16n8k16_bf16(sc[0], qa, kb[0], kb[1]);
             seppia::kernels::mma_m16n8k16_bf16(sc[1], qa, kb[2], kb[3]);
@@ -2117,7 +2207,7 @@ block_attention_mma_kernel(const __nv_bfloat16* __restrict__ q,
         for (int dp = 0; dp < k_dch / 2; ++dp) {
             uint32_t vb[4];
             seppia::kernels::ldmatrix_x4_trans(
-                vb, sm_v + seppia::kernels::swizzle_chunk<k_dch>((lane & 7) + ((lane >> 3) & 1) * 8,
+                vb, tv + seppia::kernels::swizzle_chunk<k_dch>((lane & 7) + ((lane >> 3) & 1) * 8,
                                                                  dp * 2 + (lane >> 4)));
             seppia::kernels::mma_m16n8k16_bf16(o[2 * dp], pa, vb[0], vb[1]);
             seppia::kernels::mma_m16n8k16_bf16(o[2 * dp + 1], pa, vb[2], vb[3]);
@@ -2180,30 +2270,50 @@ block_attention_reduce_kernel(const float* __restrict__ split_scratch,
     const float* base =
         split_scratch + q_vec_idx * static_cast<std::size_t>(num_splits) * (HeadDim + 4);
 
+    constexpr int k_batch = 8;
+    using VecT = std::conditional_t<HeadDim == 128, float4, float2>;
     float m_all = -INFINITY;
     float l_all = 0.0f;
     float acc[k_vec] = {};
-    for (int s = 0; s < num_splits; ++s) {
-        const float* sp = base + static_cast<std::size_t>(s) * (HeadDim + 4);
-        const float ls = sp[HeadDim + 1];
-        if (ls <= 0.0f) continue;
-        const float ms = sp[HeadDim];
-        const float m_new = fmaxf(m_all, ms);
-        const float w_old =
-            (m_all == -INFINITY) ? 0.0f : seppia::kernels::ex2_approx_ftz(m_all - m_new);
-        const float w_new = seppia::kernels::ex2_approx_ftz(ms - m_new);
-        m_all = m_new;
-        l_all = fmaf(l_all, w_old, ls * w_new);
-        if constexpr (HeadDim == 128) {
-            const float4 v = *reinterpret_cast<const float4*>(sp + lane * 4);
-            acc[0] = fmaf(acc[0], w_old, v.x * w_new);
-            acc[1] = fmaf(acc[1], w_old, v.y * w_new);
-            acc[2] = fmaf(acc[2], w_old, v.z * w_new);
-            acc[3] = fmaf(acc[3], w_old, v.w * w_new);
-        } else {
-            const float2 v = *reinterpret_cast<const float2*>(sp + lane * 2);
-            acc[0] = fmaf(acc[0], w_old, v.x * w_new);
-            acc[1] = fmaf(acc[1], w_old, v.y * w_new);
+    for (int s0 = 0; s0 < num_splits; s0 += k_batch) {
+        float ls_b[k_batch];
+        float ms_b[k_batch];
+        VecT v_b[k_batch];
+#pragma unroll
+        for (int u = 0; u < k_batch; ++u) {
+            const int s = s0 + u;
+            if (s < num_splits) {
+                const float* sp = base + static_cast<std::size_t>(s) * (HeadDim + 4);
+                ls_b[u] = sp[HeadDim + 1];
+                ms_b[u] = sp[HeadDim];
+                v_b[u] = *reinterpret_cast<const VecT*>(sp + lane * k_vec);
+            } else {
+                ls_b[u] = 0.0f;
+                ms_b[u] = -INFINITY;
+                v_b[u] = VecT{};
+            }
+        }
+#pragma unroll
+        for (int u = 0; u < k_batch; ++u) {
+            const float ls = ls_b[u];
+            if (ls <= 0.0f) continue;
+            const float ms = ms_b[u];
+            const float m_new = fmaxf(m_all, ms);
+            const float w_old =
+                (m_all == -INFINITY) ? 0.0f : seppia::kernels::ex2_approx_ftz(m_all - m_new);
+            const float w_new = seppia::kernels::ex2_approx_ftz(ms - m_new);
+            m_all = m_new;
+            l_all = fmaf(l_all, w_old, ls * w_new);
+            const VecT v = v_b[u];
+            if constexpr (HeadDim == 128) {
+                acc[0] = fmaf(acc[0], w_old, v.x * w_new);
+                acc[1] = fmaf(acc[1], w_old, v.y * w_new);
+                acc[2] = fmaf(acc[2], w_old, v.z * w_new);
+                acc[3] = fmaf(acc[3], w_old, v.w * w_new);
+            } else {
+                acc[0] = fmaf(acc[0], w_old, v.x * w_new);
+                acc[1] = fmaf(acc[1], w_old, v.y * w_new);
+            }
         }
     }
 
@@ -3474,6 +3584,7 @@ void launch_q4_topk_m(int k, const Q4RowTile64* q4_tiles, int prefix_vocab,
     const int hot_count = total_vocab - prefix_vocab;
     const int hot_blocks = q4_hot_tail_blocks(hot_count);
     const int total_chunks = q4_blocks + hot_blocks;
+    SEPPIA_CHECK(k == 64 * 32, "dflash2::q4_lm_head_topk: k must be 2048");
     auto fn = q4_topk_mma_kernel<MM, 64>;
     static const cudaError_t carve =
         cudaFuncSetAttribute(fn, cudaFuncAttributePreferredSharedMemoryCarveout, 100);
