@@ -2874,6 +2874,7 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
             if (st != nullptr) st->xs_armed = false;
         }
     } xs_guard{state_.get()};
+    ensure_kv_capacity(full_len);
     const bool use_stream = static_cast<bool>(state_->expert_stream) && state_->expert_stream.mapped();
     if (use_stream) refresh_expert_stream();
 
@@ -2889,7 +2890,6 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         }
         const int n = balanced_chunk(total - done, chunk_cap);
         const int pos0 = req.start_pos + done;
-        ensure_kv_capacity(pos0 + n);
         if (use_stream && state_->xs_slots_seen != weights_->moe_cache_live_slots) {
             refresh_expert_stream();
         }
