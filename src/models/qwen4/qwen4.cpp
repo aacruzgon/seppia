@@ -1532,6 +1532,7 @@ void Qwen4Runtime::reserve_prefill_unpack(std::size_t bytes) {
         return;
     }
     (void)kernels::attn::gqa_prefill_reserve_scratch(bytes, stream_.get());
+    state_->unpack_reserved = true;
 }
 
 void Qwen4Runtime::set_kv_mapped_tokens(int target_tokens) {
@@ -1913,6 +1914,18 @@ void Qwen4Runtime::return_prefill_vram() {
     if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
     state_->prefill_scratch.full_mapped = false;
     state_->lent = false;
+    if (!state_->unpack_reserved) return;
+    state_->unpack_reserved = false;
+    (void)kernels::attn::gqa_prefill_release_scratch(stream_.get());
+    const int prev_slots = weights_->moe_cache_live_slots;
+    regrow_moe_cache();
+    if (weights_->moe_cache_live_slots > prev_slots) {
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "qwen4: prefill unpack scratch freed, moe-cache %d -> %d/%d slots", prev_slots,
+                      weights_->moe_cache_live_slots, model_.experts);
+        log::info(msg);
+    }
 }
 
 bool Qwen4Runtime::can_use_pruned_unembed() const noexcept {

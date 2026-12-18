@@ -426,6 +426,7 @@ struct State {
     LendScratch prefill_scratch;
     bool lend_on = false;
     bool lent = false;
+    bool unpack_reserved = false;
     uint64_t lend_count = 0;
     std::size_t lend_ring_bytes = 0;
     int lend_decode_slots = 0;
