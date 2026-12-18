@@ -1,6 +1,7 @@
 #include "core/convert.h"
 #include "core/perf.h"
 #include "core/safetensors.h"
+#include "dflash2_legacy_ref.h"
 #include "dflash2_oracle.h"
 #include "kernels/common/quant_blocks.cuh"
 #include "kernels/dense/dense.h"
@@ -763,6 +764,141 @@ void test_int4_quant_and_gemv(GpuContext& ctx) {
     }
 }
 
+struct Int4ExactShape { int m, rows, cols, group; bool add; };
+
+void test_int4_gemv_matches_legacy(GpuContext& ctx) {
+    Rng rng(9001);
+    const Stream s = ctx.stream.get();
+    for (const Int4ExactShape& sh : {
+             Int4ExactShape{8, 12288, 2048, 32, false}, {8, 2048, 6144, 32, true}, {8, 2048, 2048, 32, true},
+             {8, 2560, 2048, 128, false}, {8, 512, 2048, 128, false}, {8, 2048, 10240, 128, false},
+             {7, 12288, 2048, 32, false}, {3, 2048, 6144, 32, false}, {1, 2048, 2048, 32, false},
+             {5, 1000, 2048, 32, true}, {2, 3000, 1152, 32, false}, {6, 2056, 6144, 128, true},
+             {4, 256, 2304, 128, true}, {8, 4104, 2048, 32, false}, {1, 512, 2048, 128, true},
+         }) {
+        const auto x_f = randn_bf16(rng, static_cast<std::size_t>(sh.m) * sh.cols, 0.3);
+        const auto w_f = randn_bf16(rng, static_cast<std::size_t>(sh.rows) * sh.cols, 0.25);
+        const auto init_f = randn_bf16(rng, static_cast<std::size_t>(sh.m) * sh.rows, 0.5);
+        DeviceArray<uint16_t> x_d(to_bf16(x_f)), w_d(to_bf16(w_f)), out_new(to_bf16(init_f)),
+            out_old(to_bf16(init_f));
+        DeviceArray<uint32_t> q_d(static_cast<std::size_t>(sh.rows) * (sh.cols / 8));
+        DeviceArray<uint16_t> s_d(static_cast<std::size_t>(sh.rows) * (sh.cols / sh.group));
+        if (sh.group == 32) {
+            dflash2::kernels::quantize_int4_g32(bf16_c(w_d), sh.rows, sh.cols, q_d.get(), s_d.get(), s);
+        } else {
+            dflash2::kernels::quantize_int4_g128(bf16_c(w_d), sh.rows, sh.cols, q_d.get(), s_d.get(), s);
+        }
+        const weights::Dense w{q_d.get(), s_d.get(), nullptr, nullptr, sh.rows, sh.cols, sh.group,
+                               weights::DenseFormat::int4};
+        dflash2::kernels::int4_gemv_bf16(bf16_c(x_d), sh.m, w, bf16_m(out_new), sh.add, s);
+        seppia::test::dflash2_legacy::int4_gemv_bf16(bf16_c(x_d), sh.m, q_d.get(), s_d.get(), sh.rows,
+                                                     sh.cols, sh.group, bf16_m(out_old), sh.add, s);
+        ctx.sync();
+        const auto a = out_new.download(), b = out_old.download();
+        std::size_t diff = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) diff += (a[i] != b[i]) ? 1u : 0u;
+        if (diff != 0) {
+            std::printf("int4 exact mismatch m=%d rows=%d cols=%d g=%d add=%d: %zu/%zu\n", sh.m, sh.rows,
+                        sh.cols, sh.group, sh.add ? 1 : 0, diff, a.size());
+        }
+        SEPPIA_TEST_EQ(diff, std::size_t{0});
+    }
+}
+
+void fill_random_q4_tiles(Rng& rng, std::vector<uint32_t>& words, int n_tiles) {
+    constexpr std::size_t k_tile_words = 64 * k_q4_tile_bytes / 4;
+    constexpr std::size_t k_q_words = 64 * 32 * 2;
+    words.assign(static_cast<std::size_t>(n_tiles) * k_tile_words, 0u);
+    for (int t = 0; t < n_tiles; ++t) {
+        uint32_t* tile = words.data() + static_cast<std::size_t>(t) * k_tile_words;
+        for (std::size_t i = 0; i < k_q_words; ++i) tile[i] = static_cast<uint32_t>(rng.next());
+        for (std::size_t i = k_q_words; i < k_tile_words; ++i) {
+            const uint16_t lo = seppia::f32_to_f16(static_cast<float>(rng.uniform(0.002, 0.05)));
+            const uint16_t hi = seppia::f32_to_f16(static_cast<float>(rng.uniform(0.002, 0.05)));
+            tile[i] = static_cast<uint32_t>(lo) | (static_cast<uint32_t>(hi) << 16);
+        }
+    }
+}
+
+void test_q4_topk_matches_legacy(GpuContext& ctx) {
+    Rng rng(9101);
+    const Stream s = ctx.stream.get();
+    struct Case { int m, prefix_vocab, top_k; };
+    for (const Case& c : {Case{7, 65536, 16}, Case{8, 65536, 16}, Case{2, 65536, 8}, Case{5, 4995, 16},
+                          Case{3, 1000, 1}, Case{8, 40000, 4}, Case{6, 8, 16}}) {
+        const int n_tiles = (c.prefix_vocab + 15) / 16;
+        std::vector<uint32_t> tiles_h;
+        fill_random_q4_tiles(rng, tiles_h, n_tiles);
+        DeviceArray<uint32_t> tiles_d(tiles_h);
+        const auto x_f = randn_bf16(rng, static_cast<std::size_t>(c.m) * 2048, 0.4);
+        DeviceArray<uint16_t> x_d(to_bf16(x_f));
+        const int blocks = q4_topk_blocks(c.prefix_vocab);
+        const std::size_t stage_n = static_cast<std::size_t>(c.m) * blocks * c.top_k;
+        DeviceArray<int32_t> q8_qs(static_cast<std::size_t>(c.m) * 64 * 8), ids_new(stage_n), ids_old(stage_n);
+        DeviceArray<float> q8_d(static_cast<std::size_t>(c.m) * 64), vals_new(stage_n), vals_old(stage_n);
+        const weights::Dense hot{tiles_d.get(), nullptr, nullptr, nullptr, 0, 2048, 0, weights::DenseFormat::q6_k};
+        dflash2::kernels::q4_lm_head_topk(bf16_c(x_d), c.m, 2048, tiles_d.get(), c.prefix_vocab, hot,
+                                          c.prefix_vocab, c.top_k, q8_qs.get(), q8_d.get(), vals_new.get(),
+                                          ids_new.get(), s);
+        seppia::test::dflash2_legacy::q4_topk_mma(c.m, tiles_d.get(), c.prefix_vocab, c.top_k, q8_qs.get(),
+                                                  q8_d.get(), vals_old.get(), ids_old.get(), blocks, s);
+        ctx.sync();
+        const auto vn = vals_new.download(), vo = vals_old.download();
+        const auto in = ids_new.download(), io = ids_old.download();
+        SEPPIA_TEST_CHECK(std::memcmp(vn.data(), vo.data(), vn.size() * sizeof(float)) == 0);
+        SEPPIA_TEST_CHECK(in == io);
+        std::size_t finite = 0;
+        for (float v : vn) finite += std::isfinite(v) ? 1u : 0u;
+        SEPPIA_TEST_CHECK(finite > 0);
+    }
+}
+
+void test_block_attention_matches_legacy(GpuContext& ctx) {
+    struct Case { int hd, qh, kvh, ring, win; int64_t prefix; bool causal, dev_pos, split; uint64_t seed; };
+    std::vector<Case> cases;
+    for (int64_t prefix : {int64_t{0}, int64_t{7}, int64_t{100}, int64_t{2047}, int64_t{2048}, int64_t{5000}}) {
+        for (bool split : {true, false}) {
+            cases.push_back({128, 16, 2, 2048, 2048, prefix, false, true, split, 300u + static_cast<uint64_t>(prefix)});
+        }
+    }
+    cases.push_back({128, 16, 2, 2048, 2048, 333, true, false, true, 401});
+    cases.push_back({64, 32, 8, 128, 128, 150, false, true, true, 402});
+    cases.push_back({128, 32, 8, 256, 256, 619, true, false, true, 403});
+    cases.push_back({128, 16, 2, 8, 0, 37, false, true, true, 404});
+    const Stream s = ctx.stream.get();
+    for (const Case& c : cases) {
+        Rng rng(c.seed);
+        const int bs = 8, qd = c.qh * c.hd, kvd = c.kvh * c.hd;
+        const auto q_f = randn_bf16(rng, static_cast<std::size_t>(bs) * qd, 0.35);
+        const auto kb_f = randn_bf16(rng, static_cast<std::size_t>(bs) * kvd, 0.35);
+        const auto vb_f = randn_bf16(rng, static_cast<std::size_t>(bs) * kvd, 0.35);
+        const auto kr_f = randn_bf16(rng, static_cast<std::size_t>(c.ring) * kvd, 0.35);
+        const auto vr_f = randn_bf16(rng, static_cast<std::size_t>(c.ring) * kvd, 0.35);
+        DeviceArray<uint16_t> q_d(to_bf16(q_f)), kb_d(to_bf16(kb_f)), vb_d(to_bf16(vb_f)), kr_d(to_bf16(kr_f)),
+            vr_d(to_bf16(vr_f)), out_new(static_cast<std::size_t>(bs) * qd), out_old(static_cast<std::size_t>(bs) * qd);
+        DeviceArray<int64_t> pos_d(std::vector<int64_t>{c.prefix});
+        const std::size_t ws_b = dflash2::kernels::block_attention_scratch_bytes(bs, c.qh, c.kvh, c.hd);
+        SEPPIA_TEST_EQ(ws_b, seppia::test::dflash2_legacy::block_attention_scratch_bytes(bs, c.qh, c.kvh, c.hd));
+        DeviceArray<float> ws_new(std::max<std::size_t>(1, ws_b / sizeof(float))), ws_old(std::max<std::size_t>(1, ws_b / sizeof(float)));
+        const int64_t* pdev = c.dev_pos ? pos_d.get() : nullptr;
+        dflash2::kernels::block_attention(bf16_c(q_d), bf16_c(kb_d), bf16_c(vb_d), bf16_c(kr_d), bf16_c(vr_d),
+                                          bf16_m(out_new), bs, c.qh, c.kvh, c.hd, pdev, c.prefix, c.ring, c.win,
+                                          c.causal, s, c.split ? ws_new.get() : nullptr, c.split ? ws_b : 0);
+        seppia::test::dflash2_legacy::block_attention_impl(
+            bf16_c(q_d), bf16_c(kb_d), bf16_c(vb_d), bf16_c(kr_d), bf16_c(vr_d), bf16_m(out_old), bs, c.qh, c.kvh,
+            c.hd, pdev, c.prefix, c.ring, c.win, c.causal, s, c.split ? ws_old.get() : nullptr, c.split ? ws_b : 0);
+        ctx.sync();
+        const auto a = out_new.download(), b = out_old.download();
+        std::size_t diff = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) diff += (a[i] != b[i]) ? 1u : 0u;
+        if (diff != 0) {
+            std::printf("block_attention exact mismatch hd=%d qh=%d kvh=%d prefix=%lld split=%d: %zu/%zu\n", c.hd,
+                        c.qh, c.kvh, static_cast<long long>(c.prefix), c.split ? 1 : 0, diff, a.size());
+        }
+        SEPPIA_TEST_EQ(diff, std::size_t{0});
+    }
+}
+
 void test_q6k_lm_head_topk(GpuContext& ctx) {
     Rng rng(601);
     struct Case { int m, rows, valid, cols, top_k; float mult, cap; };
@@ -951,6 +1087,98 @@ void run_dflash2_bench(GpuContext& ctx) {
         std::printf("%-28s M=%d | %8.2f us | %7.1f GB/s\n", b.tag, b.m, us, static_cast<double>(qb + sb) / (us * 1e3));
     }
 
+    for (const BenchShape& b : {BenchShape{"g32 gate_up [12288,2048]", 12288, 2048, 8},
+                                {"g32 down [2048,6144]", 2048, 6144, 8}, {"g32 o [2048,2048]", 2048, 2048, 8},
+                                {"g128 qkv [2560,2048]", 2560, 2048, 8}, {"g128 kv [512,2048]", 512, 2048, 8},
+                                {"g128 fc [2048,10240]", 2048, 10240, 8}}) {
+        const int grp = (b.tag[1] == '3') ? 32 : 128;
+        const std::size_t qb = static_cast<std::size_t>(b.rows) * (b.cols / 2);
+        const std::size_t sb = static_cast<std::size_t>(b.rows) * (b.cols / grp) * 2;
+        const std::size_t slot_b = math::align_up(qb + sb, std::size_t{4096});
+        const int slots = static_cast<int>(std::max<std::size_t>(2, (192ull << 20) / slot_b + 1));
+        DeviceArray<uint8_t> pool(slot_b * slots);
+        CUDA_CHECK(cudaMemset(pool.get(), 0x11, pool.bytes()));
+        cuda::sync_setup(nullptr);
+        for (bool legacy : {true, false, true, false}) {
+            const double us = graph_avg_us(s, slots * 4, [&](int it) {
+                uint8_t* base = pool.get() + static_cast<std::size_t>(it % slots) * slot_b;
+                auto* qw = reinterpret_cast<uint32_t*>(base);
+                auto* sc = reinterpret_cast<uint16_t*>(base + math::align_up(qb, std::size_t{256}));
+                if (legacy) {
+                    seppia::test::dflash2_legacy::int4_gemv_bf16(bf16_c(x), b.m, qw, sc, b.rows, b.cols, grp,
+                                                                 bf16_m(out), false, s);
+                } else {
+                    const weights::Dense w{qw, sc, nullptr, nullptr, b.rows, b.cols, grp, weights::DenseFormat::int4};
+                    dflash2::kernels::int4_gemv_bf16(bf16_c(x), b.m, w, bf16_m(out), false, s);
+                }
+            });
+            std::printf("%-28s %s M=%d | %8.2f us | %7.1f GB/s\n", b.tag, legacy ? "old" : "new", b.m, us,
+                        static_cast<double>(qb + sb) / (us * 1e3));
+        }
+    }
+    {
+        const int pv = 65536, q4m = 7, q4k = 16, q4slots = 3;
+        const std::size_t tb = q4_lm_head_bytes(pv, 2048);
+        Rng trng(77);
+        std::vector<uint32_t> tiles_h;
+        fill_random_q4_tiles(trng, tiles_h, static_cast<int>(tb / (64 * k_q4_tile_bytes)) * q4slots);
+        DeviceArray<uint32_t> tpool_words(tiles_h);
+        auto* tpool_base = reinterpret_cast<uint8_t*>(tpool_words.get());
+        const int nb = q4_topk_blocks(pv);
+        DeviceArray<int32_t> qs(q4m * 64 * 8), sid(q4m * nb * q4k);
+        DeviceArray<float> qd(q4m * 64), sval(q4m * nb * q4k);
+        std::vector<int32_t> qs_h(static_cast<std::size_t>(q4m) * 64 * 8);
+        for (auto& v : qs_h) v = static_cast<int32_t>(trng.next());
+        CUDA_CHECK(cudaMemcpy(qs.get(), qs_h.data(), qs.bytes(), cudaMemcpyHostToDevice));
+        std::vector<float> qd_h(q4m * 64);
+        for (auto& v : qd_h) v = static_cast<float>(trng.uniform(0.002, 0.02));
+        CUDA_CHECK(cudaMemcpy(qd.get(), qd_h.data(), qd.bytes(), cudaMemcpyHostToDevice));
+        const weights::Dense hot{tpool_base, nullptr, nullptr, nullptr, 0, 2048, 0, weights::DenseFormat::q6_k};
+        for (bool legacy : {true, false, true, false}) {
+            const double us = graph_avg_us(s, q4slots * 4, [&](int it) {
+                const uint8_t* tiles = tpool_base + static_cast<std::size_t>(it % q4slots) * tb;
+                if (legacy) {
+                    seppia::test::dflash2_legacy::q4_topk_mma(q4m, tiles, pv, q4k, qs.get(), qd.get(), sval.get(),
+                                                              sid.get(), nb, s);
+                } else {
+                    dflash2::kernels::q4_lm_head_topk(bf16_c(x), q4m, 2048, tiles, pv, hot, pv, q4k, qs.get(),
+                                                      qd.get(), sval.get(), sid.get(), s);
+                }
+            });
+            std::printf("%-28s %s M=%d | %8.2f us | %7.1f GB/s\n", "q4_topk 65K", legacy ? "old" : "new+q8",
+                        q4m, us, static_cast<double>(tb) / (us * 1e3));
+        }
+    }
+
+    for (int64_t prefix : {int64_t{64}, int64_t{600}, int64_t{2048}}) {
+        const int bs = 8, qh = 16, kvh = 2, hd = 128, ring = 2048;
+        Rng arng(5);
+        DeviceArray<uint16_t> aq(to_bf16(randn_bf16(arng, static_cast<std::size_t>(bs) * qh * hd, 0.35))),
+            akb(to_bf16(randn_bf16(arng, static_cast<std::size_t>(bs) * kvh * hd, 0.35))),
+            avb(to_bf16(randn_bf16(arng, static_cast<std::size_t>(bs) * kvh * hd, 0.35))),
+            akr(to_bf16(randn_bf16(arng, static_cast<std::size_t>(ring) * kvh * hd, 0.35))),
+            avr(to_bf16(randn_bf16(arng, static_cast<std::size_t>(ring) * kvh * hd, 0.35))),
+            aout(static_cast<std::size_t>(bs) * qh * hd);
+        DeviceArray<int64_t> apos(std::vector<int64_t>{prefix});
+        const std::size_t aws = dflash2::kernels::block_attention_scratch_bytes(bs, qh, kvh, hd);
+        DeviceArray<float> aws_d(aws / sizeof(float));
+        for (bool legacy : {true, false, true, false}) {
+            const double us = graph_avg_us(s, 64, [&](int) {
+                if (legacy) {
+                    seppia::test::dflash2_legacy::block_attention_impl(
+                        bf16_c(aq), bf16_c(akb), bf16_c(avb), bf16_c(akr), bf16_c(avr), bf16_m(aout), bs, qh, kvh, hd,
+                        apos.get(), prefix, ring, ring, false, s, aws_d.get(), aws);
+                } else {
+                    dflash2::kernels::block_attention(bf16_c(aq), bf16_c(akb), bf16_c(avb), bf16_c(akr), bf16_c(avr),
+                                                      bf16_m(aout), bs, qh, kvh, hd, apos.get(), prefix, ring, ring,
+                                                      false, s, aws_d.get(), aws);
+                }
+            });
+            std::printf("block_attention prefix=%-6lld %s | %8.2f us\n", static_cast<long long>(prefix),
+                        legacy ? "old" : "new", us);
+        }
+    }
+
     const int vocab = 65536, cols = 2048, m = 7, top_k = 16, slots = 2;
     const std::size_t wb = static_cast<std::size_t>(vocab) * (cols / 256) * 210;
     DeviceArray<uint8_t> wpool(wb * slots);
@@ -993,6 +1221,9 @@ int main() {
         test_selector_uva_codebooks(ctx);
         test_dflash2_host_codebooks_load_and_fallback(ctx);
         test_int4_quant_and_gemv(ctx);
+        test_int4_gemv_matches_legacy(ctx);
+        test_q4_topk_matches_legacy(ctx);
+        test_block_attention_matches_legacy(ctx);
         test_q6k_lm_head_topk(ctx);
         test_fused_norm_rope_and_conv(ctx);
     });
