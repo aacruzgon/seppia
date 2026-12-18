@@ -1520,6 +1520,7 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
     const bool is_initial = state_->mapped_ctx == 0;
     const int prev_ctx = state_->mapped_ctx;
     const int prev_slots = weights_->moe_cache_live_slots;
+    const auto tg0 = std::chrono::steady_clock::now();
     std::size_t need_bytes = 0;
     for (int f = 0; f < state_->num_full; ++f) {
         const auto fi = static_cast<std::size_t>(f);
@@ -1550,6 +1551,7 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
             if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
         }
     }
+    const auto tg1 = std::chrono::steady_clock::now();
     const KvLayoutBytes step =
         is_initial ? KvLayoutBytes{} : kv_layout_bytes(state_->kv_fmt, k_kv_grow_step_tokens, model_);
     for (int f = 0; f < state_->num_full; ++f) {
@@ -1564,6 +1566,16 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
                       stream_.get());
     }
     state_->mapped_ctx = target_tokens;
+    if (!is_initial) {
+        const auto tg2 = std::chrono::steady_clock::now();
+        char tmsg[160];
+        std::snprintf(tmsg, sizeof(tmsg), "qwen4: [timing] kvgrow %d -> %d cut=%.1fms map=%.1fms slots=%d->%d",
+                      prev_ctx, target_tokens,
+                      std::chrono::duration<double, std::milli>(tg1 - tg0).count(),
+                      std::chrono::duration<double, std::milli>(tg2 - tg1).count(), prev_slots,
+                      weights_->moe_cache_live_slots);
+        log::info(tmsg);
+    }
     if (!is_initial && weights_->moe_cache_live_slots != prev_slots) {
         char msg[160];
         std::snprintf(msg, sizeof(msg),

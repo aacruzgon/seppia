@@ -23,7 +23,9 @@
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <initializer_list>
@@ -2877,6 +2879,32 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
     const bool use_stream = static_cast<bool>(state_->expert_stream) && state_->expert_stream.mapped();
     if (use_stream) refresh_expert_stream();
 
+    struct ChunkTiming {
+        int pos0 = 0;
+        int n = 0;
+        int slots_before = 0;
+        int slots_after = 0;
+        double ensure_ms = 0.0;
+        double refresh_ms = 0.0;
+        cudaEvent_t beg = nullptr;
+        cudaEvent_t end = nullptr;
+    };
+    struct ChunkTimings {
+        std::vector<ChunkTiming> v;
+        ~ChunkTimings() noexcept {
+            for (ChunkTiming& c : v) {
+                if (c.beg != nullptr) (void)cudaEventDestroy(c.beg);
+                if (c.end != nullptr) (void)cudaEventDestroy(c.end);
+            }
+        }
+    } timing;
+    using tclock = std::chrono::steady_clock;
+    const auto ms_between = [](tclock::time_point a, tclock::time_point b) {
+        return std::chrono::duration<double, std::milli>(b - a).count();
+    };
+    const bool time_chunks = total >= 16384;
+    const auto t_prefill = tclock::now();
+
     int done = 0;
     log::progress("prefill", "done=0 total=" + std::to_string(total));
     while (done < total) {
@@ -2889,9 +2917,26 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         }
         const int n = balanced_chunk(total - done, chunk_cap);
         const int pos0 = req.start_pos + done;
+        const int slots_before = weights_->moe_cache_live_slots;
+        const auto te0 = tclock::now();
         ensure_kv_capacity(pos0 + n);
+        const auto te1 = tclock::now();
         if (use_stream && state_->xs_slots_seen != weights_->moe_cache_live_slots) {
             refresh_expert_stream();
+        }
+        const auto te2 = tclock::now();
+        if (time_chunks) {
+            ChunkTiming ct;
+            ct.pos0 = pos0;
+            ct.n = n;
+            ct.slots_before = slots_before;
+            ct.slots_after = weights_->moe_cache_live_slots;
+            ct.ensure_ms = ms_between(te0, te1);
+            ct.refresh_ms = ms_between(te1, te2);
+            CUDA_CHECK(cudaEventCreate(&ct.beg));
+            CUDA_CHECK(cudaEventCreate(&ct.end));
+            CUDA_CHECK(cudaEventRecord(ct.beg, stream_.get()));
+            timing.v.push_back(ct);
         }
         state_->xs_armed = use_stream && n >= k_expert_stream_min_tokens;
         const std::span<const int32_t> chunk_toks =
@@ -3081,8 +3126,41 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
                                      chunk_toks.end());
         done += n;
         state_->cur_pos = pos0 + n;
+        if (time_chunks) CUDA_CHECK(cudaEventRecord(timing.v.back().end, stream_.get()));
         log::progress("prefill",
                       "done=" + std::to_string(done) + " total=" + std::to_string(total));
+    }
+    if (time_chunks && !timing.v.empty()) {
+        CUDA_CHECK(cudaEventSynchronize(timing.v.back().end));
+        const double wall_ms = ms_between(t_prefill, tclock::now());
+        double sum_gpu = 0.0;
+        double sum_gap = 0.0;
+        double sum_ensure = 0.0;
+        double sum_refresh = 0.0;
+        for (std::size_t i = 0; i < timing.v.size(); ++i) {
+            const ChunkTiming& c = timing.v[i];
+            float gpu_ms = 0.0f;
+            float gap_ms = 0.0f;
+            CUDA_CHECK(cudaEventElapsedTime(&gpu_ms, c.beg, c.end));
+            if (i > 0) CUDA_CHECK(cudaEventElapsedTime(&gap_ms, timing.v[i - 1].end, c.beg));
+            sum_gpu += gpu_ms;
+            sum_gap += gap_ms;
+            sum_ensure += c.ensure_ms;
+            sum_refresh += c.refresh_ms;
+            char msg[224];
+            std::snprintf(msg, sizeof(msg),
+                          "qwen4: [timing] chunk %zu pos0=%d n=%d gpu=%.1fms gap=%.1fms ensure=%.1fms "
+                          "refresh=%.1fms slots=%d->%d",
+                          i, c.pos0, c.n, static_cast<double>(gpu_ms), static_cast<double>(gap_ms),
+                          c.ensure_ms, c.refresh_ms, c.slots_before, c.slots_after);
+            log::info(msg);
+        }
+        char msg[224];
+        std::snprintf(msg, sizeof(msg),
+                      "qwen4: [timing] prefill total=%d chunks=%zu wall=%.1fms gpu=%.1fms gap=%.1fms "
+                      "ensure=%.1fms refresh=%.1fms",
+                      total, timing.v.size(), wall_ms, sum_gpu, sum_gap, sum_ensure, sum_refresh);
+        log::info(msg);
     }
 
     if (has_images) {
