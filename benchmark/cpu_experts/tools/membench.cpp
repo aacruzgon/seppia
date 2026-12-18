@@ -1,11 +1,3 @@
-// Streaming-read bandwidth on Zen 3: N threads pinned to the given cores, each reads its own buffer
-// (default 256 MiB, far beyond L3) with 32-byte AVX2 loads, in one of several variants:
-//   plain        : _mm256_load_si256, 4 independent accumulators
-//   pf<D>        : plain + _mm_prefetch(T0) D bytes ahead, once per 64-byte line
-//   pfnta<D>     : plain + _mm_prefetch(NTA) D bytes ahead
-//   nt           : _mm256_stream_load_si256 (MOVNTDQA) on write-back memory
-//   chunk<KB>    : plain, but each pass reads KB-sized chunks at random chunk offsets (expert-sized jobs, cold)
-// Prints per-thread and total GB/s over a fixed wall time. usage: membench VARIANT SECONDS CORE[,CORE...] [MiB]
 #include <immintrin.h>
 #include <pthread.h>
 #include <sched.h>

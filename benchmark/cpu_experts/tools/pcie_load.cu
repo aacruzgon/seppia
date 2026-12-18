@@ -1,8 +1,3 @@
-// PCIe host-read load generator, to measure DRAM contention against CPU expert reads.
-//   memcpy : cudaMemcpyAsync H2D from pinned host memory, CHUNK_MB per copy
-//   smcopy : a kernel reads mapped pinned host memory (zero-copy, like the server's fill_kernel) and writes VRAM
-// RATE_GBPS > 0 paces the copies (sleep between chunks) to an average rate; 0 = flat out.
-// Prints achieved GB/s. usage: pcie_load MODE SECONDS RATE_GBPS [CHUNK_MB] [HOST_MB]
 #include <cuda_runtime.h>
 #include <chrono>
 #include <cstdio>
