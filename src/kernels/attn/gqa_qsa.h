@@ -285,6 +285,7 @@ inline constexpr int k_gqa_prefill_unpack_max_kv = 16384;
 
 std::size_t gqa_prefill_scratch_bytes(kv::Format format, int kv_len,
                                       const GqaShape& shape = {}) noexcept;
+std::size_t gqa_prefill_want_scratch_bytes(const GqaPrefill& args) noexcept;
 void gqa_prefill(const GqaPrefill& args, Stream stream);
 std::size_t gqa_prefill_release_scratch(Stream stream);
 

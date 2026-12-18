@@ -6,6 +6,7 @@
 #include <cuda_bf16.h>
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <utility>
 
@@ -69,6 +70,14 @@ struct Ctx {
         void* ptr = scratch.alloc<std::byte>(bytes, align_bytes);
         if (scratch.offset > peak_bytes) peak_bytes = scratch.offset;
         return {ptr, bytes};
+    }
+
+    Workspace alloc_rest(std::size_t want_bytes, std::size_t align_bytes = 256) {
+        if (is_measuring() || want_bytes == 0) return {};
+        const std::size_t at = math::align_up(scratch.offset, align_bytes);
+        if (at >= scratch.limit) return {};
+        const std::size_t bytes = std::min(want_bytes, (scratch.limit - at) & ~(align_bytes - 1));
+        return alloc_ws(bytes, align_bytes);
     }
 
     struct Scope {

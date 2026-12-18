@@ -596,6 +596,66 @@ void test_gqa_sparse_prefill_order_invariant(const GpuContext& gpu, kv::Format f
     SEPPIA_TEST_CHECK(repeat && permuted);
 }
 
+void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int total_ctx, int pos0, uint64_t seed) {
+    Rng rng(seed);
+    constexpr int k_budget = 2048, k_tb = k_budget / k_qsa_r;
+    const int tokens = total_ctx - pos0;
+    std::vector<int32_t> sel(static_cast<std::size_t>(tokens) * k_tb, -1);
+    for (int t = 0; t < tokens; ++t) {
+        const int n_pool = (pos0 + t + 1) / k_qsa_r;
+        std::vector<int32_t> pool(static_cast<std::size_t>(n_pool));
+        std::iota(pool.begin(), pool.end(), 0);
+        for (int i = n_pool - 1; i > 0; --i) std::swap(pool[static_cast<std::size_t>(i)], pool[rng.next() % static_cast<uint64_t>(i + 1)]);
+        std::sort(pool.begin(), pool.begin() + std::min(k_tb, n_pool));
+        for (int bi = 0; bi < std::min(k_tb, n_pool); ++bi) sel[static_cast<std::size_t>(t) * k_tb + bi] = pool[static_cast<std::size_t>(bi)];
+    }
+    DeviceArray<uint16_t> d_k(to_bf16(randn_bf16(rng, total_ctx * k_hkv * k_d, 0.5))),
+        d_v(to_bf16(randn_bf16(rng, total_ctx * k_hkv * k_d, 0.5))),
+        d_q(to_bf16(randn_bf16(rng, tokens * k_hq * k_d, 0.5))),
+        d_g(to_bf16(randn_bf16(rng, tokens * k_hq * k_d, 0.8)));
+    PackedKv kv_buf(fmt, total_ctx);
+    kv_buf.pack(gpu, fmt, d_k.get(), d_v.get(), total_ctx);
+    DeviceArray<int32_t> d_sel(sel);
+
+    attn::GqaPrefill pre{};
+    pre.q = d_q.get(); pre.gate = d_g.get(); pre.format = fmt; kv_buf.bind(pre);
+    pre.tokens = tokens; pre.pos0 = pos0; pre.kv_len = total_ctx; pre.selected_blocks = d_sel.get();
+    pre.top_blocks = k_tb; pre.compress_ratio = k_qsa_r; pre.budget_tokens = k_budget; pre.shape = k_shape;
+    const std::size_t want = attn::gqa_prefill_want_scratch_bytes(pre);
+    const std::size_t all_heads_floor =
+        static_cast<std::size_t>(total_ctx) * k_hkv * k_d * 2 * sizeof(uint16_t);
+    SEPPIA_TEST_CHECK(want >= all_heads_floor);
+    attn::GqaPrefill dense_pre = pre;
+    dense_pre.kv_len = attn::k_gqa_prefill_unpack_max_kv;
+    SEPPIA_TEST_EQ(attn::gqa_prefill_want_scratch_bytes(dense_pre),
+                   attn::gqa_prefill_scratch_bytes(fmt, attn::k_gqa_prefill_unpack_max_kv, k_shape));
+    attn::GqaPrefill bf16_pre = pre;
+    bf16_pre.format = kv::Format::bf16;
+    SEPPIA_TEST_EQ(attn::gqa_prefill_want_scratch_bytes(bf16_pre), std::size_t{0});
+
+    DeviceArray<uint8_t> d_ws(want);
+    std::vector<uint16_t> outs[3];
+    std::size_t shared_after[3] = {0, 0, 0};
+    for (int run = 0; run < 3; ++run) {
+        (void)attn::gqa_prefill_release_scratch(gpu.stream.get());
+        DeviceArray<uint16_t> d_out(tokens * k_hq * k_d);
+        attn::GqaPrefill p = pre;
+        p.out = d_out.get();
+        if (run == 1) { p.scratch = d_ws.get(); p.scratch_bytes = want; }
+        if (run == 2) { p.scratch = d_ws.get(); p.scratch_bytes = want / 4; }
+        attn::gqa_prefill(p, gpu.stream.get());
+        gpu.sync();
+        outs[run] = d_out.download();
+        shared_after[run] = attn::gqa_prefill_release_scratch(gpu.stream.get());
+    }
+    const bool same = outs[0] == outs[1] && outs[0] == outs[2];
+    const bool caller_used = shared_after[1] == 0 && shared_after[0] > 0 && shared_after[2] > 0;
+    std::printf("  %s gqa_sparse_caller_scratch_%s ctx=%d pos0=%d want=%zu: outputs %s, shared scratch %zu/%zu/%zu\n",
+                same && caller_used ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(), total_ctx, pos0,
+                want, same ? "bit-identical" : "DIFFER", shared_after[0], shared_after[1], shared_after[2]);
+    SEPPIA_TEST_CHECK(same && caller_used);
+}
+
 void test_gqa_seal_step_multilayer(const GpuContext& gpu, kv::Format fmt, int layers, uint64_t seed) {
     SEPPIA_TEST_CHECK(layers > 16 && layers <= kv::k_max_full_visits);
     Rng rng(seed);
@@ -1439,6 +1499,7 @@ int main(int argc, char** argv) {
         test_gqa_sparse_prefill_order_invariant(gpu, kv::Format::bf16, 6144, 2048, false, 312);
         test_gqa_sparse_prefill_order_invariant(gpu, kv::Format::seal2, 6144, 2048, false, 313);
         test_gqa_sparse_prefill_order_invariant(gpu, kv::Format::seal2, 6144, 2048, true, 314);
+        test_gqa_sparse_caller_scratch(gpu, kv::Format::seal2, 20480, 19968, 315);
         test_gqa_seal_chunked_and_multiturn(gpu, kv::Format::seal2, 401);
         test_gqa_seal_chunked_and_multiturn(gpu, kv::Format::seal3, 402);
         test_gqa_seal_step_multilayer(gpu, kv::Format::seal2, 17, 420);
