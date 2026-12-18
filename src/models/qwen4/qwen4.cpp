@@ -91,6 +91,7 @@ void report_cache(const Weights& w, Stream stream) noexcept {
     kernels::moe::cache::Stats sum{};
     double fill_mb = 0.0;
     double cpu_mb = 0.0;
+    double prefetch_mb = 0.0;
     int layers = 0;
     for (const LayerWeights& lw : w.layers) {
         if (!lw.moe.cache.is_backed()) continue;
@@ -111,6 +112,7 @@ void report_cache(const Weights& w, Stream stream) noexcept {
         sum.admit_rejects += s.admit_rejects;
         fill_mb += static_cast<double>(s.fill_jobs) * static_cast<double>(expert_bytes) / 1e6;
         cpu_mb += static_cast<double>(s.cpu_jobs) * static_cast<double>(expert_bytes) / 1e6;
+        prefetch_mb += static_cast<double>(s.prefetch_jobs) * static_cast<double>(expert_bytes) / 1e6;
         ++layers;
     }
     const unsigned long long loads = sum.hits + sum.misses;
@@ -118,9 +120,9 @@ void report_cache(const Weights& w, Stream stream) noexcept {
     char msg[192];
     char bytes_msg[256];
     std::snprintf(bytes_msg, sizeof(bytes_msg),
-                  "qwen4: moe-cache bytes: %.1f MB PCIe-filled, %.1f MB on the CPU path (%llu CPU jobs), "
-                  "%llu fills refused by admission, %llu routed expert picks per layer",
-                  fill_mb, cpu_mb, sum.cpu_jobs, sum.admit_rejects,
+                  "qwen4: moe-cache bytes: %.1f MB PCIe-filled, %.1f MB prefetched, %.1f MB on the CPU path "
+                  "(%llu CPU jobs), %llu fills refused by admission, %llu routed expert picks per layer",
+                  fill_mb, prefetch_mb, cpu_mb, sum.cpu_jobs, sum.admit_rejects,
                   (sum.hits + sum.misses) / static_cast<unsigned long long>(layers));
     std::snprintf(msg, sizeof(msg),
                   "qwen4: moe-cache hit rate %.1f%% (%llu hits, %llu misses, %llu CPU-path PCIe fills, "
