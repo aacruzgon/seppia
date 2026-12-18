@@ -13,6 +13,7 @@
 #include "kernels/dense/small_gemm.h"
 #include "kernels/gdn/gdn.h"
 #include "kernels/moe/moe.h"
+#include "kernels/moe/cache.h"
 #include "kernels/norm/norm.h"
 #include "models/common/weight_helpers.h"
 #include "nn/moe.h"
@@ -2758,7 +2759,31 @@ void Qwen4Runtime::sync_pending_draft_prompt() noexcept {
     state_->prefill_draft_pending = false;
 }
 
+namespace {
+
+void cachestat_log(const Weights& w, cudaStream_t stream, const char* tag) {
+    kernels::moe::cache::Stats sum{};
+    for (const LayerWeights& lw : w.layers) {
+        if (!lw.moe.cache.is_backed()) continue;
+        kernels::moe::cache::Stats st{};
+        CUDA_CHECK(cudaMemcpyAsync(&st, lw.moe.cache.stats, sizeof(st), cudaMemcpyDeviceToHost, stream));
+        cuda::drain_teardown(stream);
+        sum.hits += st.hits;
+        sum.misses += st.misses;
+        sum.fill_jobs += st.fill_jobs;
+        sum.prefetch_jobs += st.prefetch_jobs;
+    }
+    char msg[200];
+    std::snprintf(msg, sizeof(msg),
+                  "qwen4: [cachestat] %s hits=%llu misses=%llu fills=%llu prefetches=%llu live=%d", tag,
+                  sum.hits, sum.misses, sum.fill_jobs, sum.prefetch_jobs, w.moe_cache_live_slots);
+    log::info(msg);
+}
+
+}  // namespace
+
 PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* drafter) {
+    cachestat_log(*weights_, stream_.get(), "begin");
     sync_pending_draft_prompt();
     const int total = static_cast<int>(req.tokens.size());
     SEPPIA_CHECK(total > 0, "qwen4::prefill: empty prompt");
@@ -3093,6 +3118,7 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         vram_mark("prefill: seal unpack scratch released");
     }
 
+    cachestat_log(*weights_, stream_.get(), "end");
     return PrefillResult{state_->dev_logits, done, false};
 }
 
