@@ -1525,10 +1525,6 @@ nn::Tensor<__nv_bfloat16> Qwen4Runtime::run_qsa_layer(nn::Ctx& c, const LayerWei
             pre.budget_tokens = idx_budget;
             pre.out = attn_out.data;
             pre.shape = shape;
-            auto unpack_sc = c.scope();
-            const nn::Workspace unpack_ws = c.alloc_rest(kernels::attn::gqa_prefill_want_scratch_bytes(pre));
-            pre.scratch = unpack_ws.data;
-            pre.scratch_bytes = unpack_ws.bytes;
             kernels::attn::gqa_prefill(pre, c.stream);
         }
     }

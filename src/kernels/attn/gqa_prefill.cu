@@ -1581,32 +1581,36 @@ UnpackScratchStore& unpack_scratch_store() {
     return store;
 }
 
-UnpackScratchView seal_unpack_scratch_ex(std::size_t min_bytes, std::size_t want_bytes,
-                                         cudaStream_t stream) {
-    UnpackScratchStore& store = unpack_scratch_store();
-    auto& bufs = store.bufs;
-
+cuda::DeviceBuffer* current_unpack_buf(UnpackScratchStore& store) {
     int dev = 0;
     CUDA_CHECK(cudaGetDevice(&dev));
-    if (dev < 0 || dev >= static_cast<int>(bufs.size())) return {};
-    const auto d = static_cast<std::size_t>(dev);
+    if (dev < 0 || dev >= static_cast<int>(store.bufs.size())) return nullptr;
+    return &store.bufs[static_cast<std::size_t>(dev)];
+}
+
+UnpackScratchView seal_unpack_scratch_ex(std::size_t min_bytes, std::size_t want_bytes,
+                                         cudaStream_t stream, std::size_t accept_bytes = 0) {
+    UnpackScratchStore& store = unpack_scratch_store();
+    cuda::DeviceBuffer* const buf = current_unpack_buf(store);
+    if (buf == nullptr) return {};
 
     std::lock_guard<std::mutex> lock(store.mu);
-    const std::size_t cur_cap = bufs[d].bytes();
-    if (bufs[d] && cur_cap >= want_bytes) return {bufs[d].data(), cur_cap};
+    const std::size_t cur_cap = buf->bytes();
+    const std::size_t enough_b = accept_bytes > 0 ? std::min(accept_bytes, want_bytes) : want_bytes;
+    if (*buf && cur_cap >= enough_b) return {buf->data(), cur_cap};
 
     std::size_t free_b = 0;
     std::size_t total_b = 0;
     if (cudaMemGetInfo(&free_b, &total_b) != cudaSuccess) {
         (void)cudaGetLastError();
-        if (bufs[d] && cur_cap >= min_bytes) return {bufs[d].data(), cur_cap};
+        if (*buf && cur_cap >= min_bytes) return {buf->data(), cur_cap};
         return {};
     }
     const std::size_t avail_total = free_b + cur_cap;
     const std::size_t max_base_b =
         avail_total > k_unpack_min_headroom_bytes ? (avail_total - k_unpack_min_headroom_bytes) : 0;
     if (max_base_b < min_bytes) {
-        if (bufs[d] && cur_cap >= min_bytes) return {bufs[d].data(), cur_cap};
+        if (*buf && cur_cap >= min_bytes) return {buf->data(), cur_cap};
         return {};
     }
     const std::size_t max_large_b =
@@ -1619,7 +1623,7 @@ UnpackScratchView seal_unpack_scratch_ex(std::size_t min_bytes, std::size_t want
         (cur_cap > 0 && want_bytes > cur_cap) ? std::max(want_bytes, cur_cap * 2u) : want_bytes;
     const std::size_t target_b =
         std::max(min_bytes, std::min(std::min(grow_b, k_unpack_sparse_max_bytes), budget_b));
-    if (bufs[d] && cur_cap >= target_b) return {bufs[d].data(), cur_cap};
+    if (*buf && cur_cap >= target_b) return {buf->data(), cur_cap};
 
     cudaStreamCaptureMode prev_mode = cudaStreamCaptureModeRelaxed;
     const bool swapped = (cudaThreadExchangeStreamCaptureMode(&prev_mode) == cudaSuccess);
@@ -1631,12 +1635,12 @@ UnpackScratchView seal_unpack_scratch_ex(std::size_t min_bytes, std::size_t want
         }
     } restore{prev_mode, swapped};
 
-    if (bufs[d]) {
+    if (*buf) {
         cuda::sync_setup(stream);
-        bufs[d].reset();
+        buf->reset();
     }
-    bufs[d] = cuda::DeviceBuffer(target_b);
-    return {bufs[d].data(), bufs[d].bytes()};
+    *buf = cuda::DeviceBuffer(target_b);
+    return {buf->data(), buf->bytes()};
 }
 
 void* seal_unpack_scratch(std::size_t need_bytes, cudaStream_t stream) {
@@ -2014,26 +2018,69 @@ bool seal_sparse_eligible(const GqaPrefill& args) noexcept {
 
 }  // namespace
 
+std::size_t gqa_prefill_sparse_scratch_bytes(kv::Format format, int kv_len, int tokens,
+                                             int top_blocks, int compress_ratio,
+                                             const GqaShape& shape) noexcept {
+    if (!kv::is_sealed(format) || kv_len <= k_gqa_prefill_unpack_max_kv || tokens <= 0 ||
+        top_blocks <= 0 || compress_ratio <= 0 || shape.kv_heads <= 0 ||
+        shape.head_dim != k_gqa_head_dim) {
+        return 0;
+    }
+    GqaPrefill args{};
+    args.format = format;
+    args.tokens = tokens;
+    args.top_blocks = top_blocks;
+    args.compress_ratio = compress_ratio;
+    args.shape = shape;
+    return std::min(SealSparseLayout::plan(args, kv_len).need_all_h_bytes, k_unpack_sparse_max_bytes);
+}
+
 std::size_t gqa_prefill_want_scratch_bytes(const GqaPrefill& args) noexcept {
     if (!kv::is_sealed(args.format) || args.pos_dev != nullptr || args.tokens <= 0) return 0;
     const int kv_len = args.kv_len > 0 ? args.kv_len : (args.pos0 + args.tokens);
     const std::size_t dense = gqa_prefill_scratch_bytes(args.format, kv_len, args.shape);
     if (dense > 0) return dense;
-    if (!seal_sparse_eligible(args) || args.compress_ratio <= 0) return 0;
-    return std::min(SealSparseLayout::plan(args, kv_len).need_all_h_bytes, k_unpack_sparse_max_bytes);
+    if (!seal_sparse_eligible(args)) return 0;
+    return gqa_prefill_sparse_scratch_bytes(args.format, kv_len, args.tokens, args.top_blocks,
+                                            args.compress_ratio, args.shape);
+}
+
+std::size_t gqa_prefill_scratch_capacity() noexcept {
+    UnpackScratchStore& store = unpack_scratch_store();
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) {
+        (void)cudaGetLastError();
+        return 0;
+    }
+    if (dev < 0 || dev >= static_cast<int>(store.bufs.size())) return 0;
+    std::lock_guard<std::mutex> lock(store.mu);
+    return store.bufs[static_cast<std::size_t>(dev)].bytes();
+}
+
+std::size_t gqa_prefill_reserve_scratch(std::size_t bytes, Stream stream) {
+    UnpackScratchStore& store = unpack_scratch_store();
+    cuda::DeviceBuffer* const buf = current_unpack_buf(store);
+    if (buf == nullptr) return 0;
+    std::lock_guard<std::mutex> lock(store.mu);
+    const std::size_t target_b = std::min(bytes, k_unpack_sparse_max_bytes);
+    if (target_b == 0 || buf->bytes() >= target_b) return buf->bytes();
+    if (*buf) {
+        cuda::sync_setup(static_cast<cudaStream_t>(stream));
+        buf->reset();
+    }
+    *buf = cuda::DeviceBuffer(target_b);
+    return buf->bytes();
 }
 
 std::size_t gqa_prefill_release_scratch(Stream stream) {
     UnpackScratchStore& store = unpack_scratch_store();
-    int dev = 0;
-    CUDA_CHECK(cudaGetDevice(&dev));
-    if (dev < 0 || dev >= static_cast<int>(store.bufs.size())) return 0;
+    cuda::DeviceBuffer* const buf = current_unpack_buf(store);
+    if (buf == nullptr) return 0;
     std::lock_guard<std::mutex> lock(store.mu);
-    cuda::DeviceBuffer& buf = store.bufs[static_cast<std::size_t>(dev)];
-    if (!buf) return 0;
-    const std::size_t bytes = buf.bytes();
+    if (!*buf) return 0;
+    const std::size_t bytes = buf->bytes();
     cuda::sync_setup(static_cast<cudaStream_t>(stream));
-    buf.reset();
+    buf->reset();
     return bytes;
 }
 
@@ -2097,8 +2144,9 @@ void gqa_prefill(const GqaPrefill& args, Stream stream) {
                 std::min(layout.need_all_h_bytes, k_unpack_sparse_max_bytes);
             UnpackScratchView sp{args.scratch, args.scratch_bytes};
             if (sp.ptr == nullptr || sp.bytes < want_bytes) {
-                const UnpackScratchView shared = seal_unpack_scratch_ex(
-                    k_unpack_default_cap_bytes, std::max(want_bytes, k_unpack_sparse_cap_bytes), s);
+                const UnpackScratchView shared =
+                    seal_unpack_scratch_ex(k_unpack_default_cap_bytes,
+                                           std::max(want_bytes, k_unpack_sparse_cap_bytes), s, want_bytes);
                 if (sp.ptr == nullptr || shared.bytes > sp.bytes) sp = shared;
             }
             if (sp.ptr != nullptr) {

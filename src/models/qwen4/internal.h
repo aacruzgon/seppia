@@ -671,6 +671,8 @@ class Qwen4Runtime final : public ModelRuntime {
     void set_kv_mapped_tokens(int target_tokens);
     void grow_kv_mapped(int target_tokens);
     void shrink_kv_mapped(int target_tokens);
+    std::size_t prefill_unpack_bytes(int kv_tokens) const noexcept;
+    void reserve_prefill_unpack(std::size_t bytes);
     void stage_ple_sync_slot(int slot, std::span<const int32_t> tokens,
                              std::span<const int32_t> prev_tokens);
     void stage_ple_from_history(int slot, std::span<const int32_t> tokens);

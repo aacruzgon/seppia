@@ -632,28 +632,41 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
     attn::GqaPrefill bf16_pre = pre;
     bf16_pre.format = kv::Format::bf16;
     SEPPIA_TEST_EQ(attn::gqa_prefill_want_scratch_bytes(bf16_pre), std::size_t{0});
+    SEPPIA_TEST_EQ(attn::gqa_prefill_sparse_scratch_bytes(fmt, total_ctx, tokens, k_tb, k_qsa_r, k_shape), want);
+    SEPPIA_TEST_EQ(attn::gqa_prefill_sparse_scratch_bytes(fmt, attn::k_gqa_prefill_unpack_max_kv, tokens, k_tb,
+                                                          k_qsa_r, k_shape),
+                   std::size_t{0});
+    SEPPIA_TEST_EQ(attn::gqa_prefill_sparse_scratch_bytes(kv::Format::bf16, total_ctx, tokens, k_tb, k_qsa_r,
+                                                          k_shape),
+                   std::size_t{0});
 
+    constexpr int k_runs = 4;
     DeviceArray<uint8_t> d_ws(want);
-    std::vector<uint16_t> outs[3];
-    std::size_t shared_after[3] = {0, 0, 0};
-    for (int run = 0; run < 3; ++run) {
+    std::vector<uint16_t> outs[k_runs];
+    std::size_t shared_after[k_runs] = {0, 0, 0, 0};
+    std::size_t reserved = 0;
+    for (int run = 0; run < k_runs; ++run) {
         (void)attn::gqa_prefill_release_scratch(gpu.stream.get());
         DeviceArray<uint16_t> d_out(tokens * k_hq * k_d);
         attn::GqaPrefill p = pre;
         p.out = d_out.get();
         if (run == 1) { p.scratch = d_ws.get(); p.scratch_bytes = want; }
         if (run == 2) { p.scratch = d_ws.get(); p.scratch_bytes = want / 4; }
+        if (run == 3) reserved = attn::gqa_prefill_reserve_scratch(want, gpu.stream.get());
         attn::gqa_prefill(p, gpu.stream.get());
         gpu.sync();
         outs[run] = d_out.download();
         shared_after[run] = attn::gqa_prefill_release_scratch(gpu.stream.get());
     }
-    const bool same = outs[0] == outs[1] && outs[0] == outs[2];
+    const bool same = outs[0] == outs[1] && outs[0] == outs[2] && outs[0] == outs[3];
     const bool caller_used = shared_after[1] == 0 && shared_after[0] > 0 && shared_after[2] > 0;
-    std::printf("  %s gqa_sparse_caller_scratch_%s ctx=%d pos0=%d want=%zu: outputs %s, shared scratch %zu/%zu/%zu\n",
-                same && caller_used ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(), total_ctx, pos0,
-                want, same ? "bit-identical" : "DIFFER", shared_after[0], shared_after[1], shared_after[2]);
-    SEPPIA_TEST_CHECK(same && caller_used);
+    const bool reserve_used = reserved == want && shared_after[3] == want;
+    std::printf("  %s gqa_sparse_caller_scratch_%s ctx=%d pos0=%d want=%zu: outputs %s, shared scratch %zu/%zu/%zu/%zu "
+                "(reserved %zu)\n",
+                same && caller_used && reserve_used ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(),
+                total_ctx, pos0, want, same ? "bit-identical" : "DIFFER", shared_after[0], shared_after[1],
+                shared_after[2], shared_after[3], reserved);
+    SEPPIA_TEST_CHECK(same && caller_used && reserve_used);
 }
 
 void test_gqa_seal_step_multilayer(const GpuContext& gpu, kv::Format fmt, int layers, uint64_t seed) {

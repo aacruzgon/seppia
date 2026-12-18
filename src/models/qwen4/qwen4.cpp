@@ -35,6 +35,7 @@ namespace {
 constexpr std::size_t k_align_bytes = model::k_align_bytes;
 constexpr std::size_t k_max_ple_ring_bytes = std::size_t{32} << 20;
 constexpr std::size_t k_kv_grow_headroom_bytes = std::size_t{256} << 20;
+constexpr std::size_t k_unpack_reserve_headroom_bytes = std::size_t{64} << 20;
 constexpr std::size_t k_prefill_vram_headroom_bytes = std::size_t{512} << 20;
 constexpr int k_min_vram_clamped_chunk = 2048;
 constexpr int k_clamp_grid_tokens = 512;
@@ -1495,10 +1496,42 @@ void Qwen4Runtime::populate_wide_commit_descs() {
 }
 
 void Qwen4Runtime::ensure_kv_capacity(int needed_tokens) {
-    if (needed_tokens <= state_->mapped_ctx) return;
     const int target =
         std::min(state_->max_ctx, math::align_up(needed_tokens, k_kv_grow_step_tokens));
+    if (needed_tokens <= state_->mapped_ctx) {
+        reserve_prefill_unpack(prefill_unpack_bytes(target));
+        return;
+    }
     set_kv_mapped_tokens(target);
+}
+
+std::size_t Qwen4Runtime::prefill_unpack_bytes(int kv_tokens) const noexcept {
+    if (!state_->lent || state_->num_full <= 0) return 0;
+    const int ratio =
+        model_.indexer_compress_ratio > 0 ? model_.indexer_compress_ratio : k_idx_compress;
+    const int budget = model_.indexer_budget > 0 ? model_.indexer_budget : k_idx_budget;
+    const kernels::attn::GqaShape shape{
+        .q_heads = model_.q_heads,
+        .kv_heads = model_.kv_heads,
+        .head_dim = model_.head_dim,
+    };
+    return kernels::attn::gqa_prefill_sparse_scratch_bytes(
+        state_->kv_fmt, kv_tokens, prefill_chunk_cap(), budget / ratio, ratio, shape);
+}
+
+void Qwen4Runtime::reserve_prefill_unpack(std::size_t bytes) {
+    if (bytes == 0) return;
+    const std::size_t cap = kernels::attn::gqa_prefill_scratch_capacity();
+    if (cap >= bytes) return;
+    std::size_t free_bytes = 0;
+    std::size_t total_bytes = 0;
+    CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total_bytes));
+    if (free_bytes + cap < bytes + k_unpack_reserve_headroom_bytes) {
+        perf::state().note("prefill_unpack_reserve",
+                           "prefill: no VRAM for the all-heads seal unpack scratch, kernel sizes its own");
+        return;
+    }
+    (void)kernels::attn::gqa_prefill_reserve_scratch(bytes, stream_.get());
 }
 
 void Qwen4Runtime::set_kv_mapped_tokens(int target_tokens) {
@@ -1520,7 +1553,10 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
     const bool is_initial = state_->mapped_ctx == 0;
     const int prev_ctx = state_->mapped_ctx;
     const int prev_slots = weights_->moe_cache_live_slots;
-    std::size_t need_bytes = 0;
+    const std::size_t unpack_bytes = prefill_unpack_bytes(target_tokens);
+    const std::size_t unpack_cap =
+        unpack_bytes > 0 ? kernels::attn::gqa_prefill_scratch_capacity() : 0;
+    std::size_t need_bytes = unpack_bytes > unpack_cap ? unpack_bytes - unpack_cap : 0;
     for (int f = 0; f < state_->num_full; ++f) {
         const auto fi = static_cast<std::size_t>(f);
         need_bytes += heap_grow_delta(state_->kv_k_heaps[fi], b.k) +
@@ -1564,6 +1600,7 @@ void Qwen4Runtime::grow_kv_mapped(int target_tokens) {
                       stream_.get());
     }
     state_->mapped_ctx = target_tokens;
+    reserve_prefill_unpack(unpack_bytes);
     if (!is_initial && weights_->moe_cache_live_slots != prev_slots) {
         char msg[160];
         std::snprintf(msg, sizeof(msg),
