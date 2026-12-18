@@ -76,6 +76,7 @@ Token-weighted tok/s over the 3 rounds:
    - Mechanism: with 2 fills, the CPU pool runs about 19% more expert jobs per layer request (2.95–2.98 vs 2.44–2.52) and is busy about 7–10% longer (222–229 vs 202–211 µs). That suits long prose decodes and costs a little on short, cache-friendly edits.
    - The engine default (2, from 741fb8a) is therefore not overturned. The deployed qwen4-server flag (3) is not clearly worse either.
    - Changing the server flag would trade about +1.7% prose for about -0.5 to -0.8% edits; that is the user's call.
+   - Decision (2026-12-17, the user): keep `--cpu-expert-fills 3` on the server.
 4. **Caveat on identical-text wins.**
    - All three arms win fewer than half of the identical-text edits (11/46, 12/43, 3/43).
    - So base, which always ran first in its round, may carry a small position advantage, about 0.2–0.3% judging by c0 and tc4.
