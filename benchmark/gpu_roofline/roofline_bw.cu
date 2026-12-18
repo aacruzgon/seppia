@@ -167,7 +167,7 @@ DeviceInfo query_device(int dev) {
     d.max_blocks_per_sm = get_attr(cudaDevAttrMaxBlocksPerMultiprocessor, dev);
     d.regs_per_sm = get_attr(cudaDevAttrMaxRegistersPerMultiprocessor, dev);
     d.regs_per_block = get_attr(cudaDevAttrMaxRegistersPerBlock, dev);
-    d.max_threads_per_sm = get_attr(cudaDevAttrMaxThreadsPerMultiprocessor, dev);
+    d.max_threads_per_sm = get_attr(cudaDevAttrMaxThreadsPerMultiProcessor, dev);
     d.max_threads_per_block = get_attr(cudaDevAttrMaxThreadsPerBlock, dev);
     return d;
 }
