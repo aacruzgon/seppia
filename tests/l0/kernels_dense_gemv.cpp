@@ -1223,6 +1223,18 @@ void run_dense_bench(const GpuContext& ctx, bool s8tc) {
                    2 * (db + sb), us);
         }
         if (s8tc) {
+            std::size_t db = 0, sb = 0;
+            weight_bytes(F::q5_k, 512, 2048, db, sb);
+            BenchPool pg(db, sb, cold), pu(db, sb, cold);
+            dense::prepare_q8_1(x.get(), m, 2048, true, s, 0);
+            const double us = graph_avg_us(s, pg.slots * 4, [&](int it) {
+                (void)dense::gemv_swiglu_bf16_prepared(
+                    x.get(), m, 2048, pg.desc(it, 512, 2048, F::q5_k, lay),
+                    pu.desc(it, 512, 2048, F::q5_k, lay), out.get(), ctx.facts, ctx.paths, s, 0, 1);
+            });
+            report("s8tc swiglu q5_k 2x[512,2048]", m, 2 * (db + sb), us);
+        }
+        if (s8tc) {
             struct RtCase { const char* tag; int rows, hidden, experts; bool softmax, extra, non_coop; };
             for (const RtCase& rc : {RtCase{"router_256+extra [257,2048]", 257, 2048, 256, true, true, false},
                                      {"router_fast [128,2304]", 128, 2304, 128, false, false, true}}) {
