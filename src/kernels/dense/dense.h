@@ -216,7 +216,7 @@ constexpr std::size_t s8tc_tile_bytes(weights::DenseFormat fmt) noexcept {
         case weights::DenseFormat::q5_0: return 352;
         case weights::DenseFormat::q8_0: return 544;
         case weights::DenseFormat::q4_k: return 320;
-        case weights::DenseFormat::q5_k: return 384;
+        case weights::DenseFormat::q5_k: return 352;
         case weights::DenseFormat::q6_k: return 448;
         case weights::DenseFormat::iq4_nl: return 288;
         case weights::DenseFormat::iq4_xs: return 320;
