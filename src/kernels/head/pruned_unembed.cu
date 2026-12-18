@@ -201,8 +201,8 @@ __device__ __forceinline__ void mma_b16_accum(const uint32_t (&a)[4], uint4 bp, 
 }
 
 template <weights::DenseFormat Fmt>
-__device__ __forceinline__ void decode_s8tc_4(const void* __restrict__ tile_ptr, int r_in_tile,
-                                              int gth, int hi16, float (&out)[4]) {
+__device__ __forceinline__ void decode_s8tc_4(const void* __restrict__ tile_ptr, int blk,
+                                              int r_in_tile, int gth, int hi16, float (&out)[4]) {
     const int gid = r_in_tile & 7;
     const int is_hi_row = r_in_tile >> 3;
     const int lane = gid * 4 + gth;
@@ -246,7 +246,7 @@ __device__ __forceinline__ void decode_s8tc_4(const void* __restrict__ tile_ptr,
         const uint32_t q32 = __byte_perm(qh16, qh16 >> 4, 0x5140u);
         const int sh = 4 - (is_hi_row * 2 + hi16);
         word = ((hi16 ? (ql >> 4) : ql) & 0x0F0F0F0Fu) | ((q32 << sh) & 0x10101010u);
-        const float2 f = __half22float2(__ldg(&t->dm[r_in_tile]));
+        const float2 f = dense::detail::q5k_row_scale(t, blk, r_in_tile);
         dw = f.x;
         dm = f.y;
     } else if constexpr (Fmt == weights::DenseFormat::q6_k) {
@@ -319,8 +319,8 @@ struct RowDecoder<Fmt, weights::DenseLayout::s8tc_16x32> {
         const uint8_t* tile = static_cast<const uint8_t*>(w.data) +
                               (static_cast<std::size_t>(row >> 4) * nblks + blk) * k_tb;
         float lo[4], hi[4];
-        decode_s8tc_4<Fmt>(tile, r_in_tile, gth0, hi16, lo);
-        decode_s8tc_4<Fmt>(tile, r_in_tile, gth0 + 1, hi16, hi);
+        decode_s8tc_4<Fmt>(tile, blk, r_in_tile, gth0, hi16, lo);
+        decode_s8tc_4<Fmt>(tile, blk, r_in_tile, gth0 + 1, hi16, hi);
 #pragma unroll
         for (int i = 0; i < 4; ++i) {
             out[i] = lo[i];

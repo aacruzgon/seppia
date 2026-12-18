@@ -154,8 +154,7 @@ template <>
 struct RawTile<weights::DenseFormat::q5_k> {
     uint2 ql;
     uint16_t qh;
-    __half2 dm0;
-    __half2 dm1;
+    detail::Q5kScaleBits sb;
 };
 
 template <>
@@ -181,8 +180,10 @@ struct RawTile<weights::DenseFormat::iq4_xs> {
 };
 
 template <weights::DenseFormat Fmt, l2::Evict Evict>
-__device__ __forceinline__ RawTile<Fmt> fetch_raw_tile(const void* __restrict__ tile_ptr, int lane,
-                                                       int gid, uint64_t wpol) {
+__device__ __forceinline__ RawTile<Fmt> fetch_raw_tile(const uint8_t* __restrict__ row_base,
+                                                       int blk, int lane, int gid, uint64_t wpol) {
+    const void* tile_ptr =
+        row_base + static_cast<std::size_t>(blk) * detail::s8tc_tile_bytes_ct<Fmt>();
     RawTile<Fmt> rt{};
     if constexpr (Fmt == weights::DenseFormat::q4_0) {
         const auto* t = static_cast<const detail::S8tcTileQ4_0*>(tile_ptr);
@@ -209,8 +210,7 @@ __device__ __forceinline__ RawTile<Fmt> fetch_raw_tile(const void* __restrict__ 
         const auto* t = static_cast<const detail::S8tcTileQ5_K*>(tile_ptr);
         rt.ql = ld_s8tc_u2<Evict>(&t->ql[lane], wpol);
         rt.qh = ld_s8tc_u16<Evict>(&t->qh[lane], wpol);
-        rt.dm0 = __ldg(&t->dm[gid]);
-        rt.dm1 = __ldg(&t->dm[gid + 8]);
+        rt.sb = detail::load_q5k_scale_bits(t, blk, gid);
     } else if constexpr (Fmt == weights::DenseFormat::q6_k) {
         const auto* t = static_cast<const detail::S8tcTileQ6_K*>(tile_ptr);
         rt.ql = ld_s8tc_u2<Evict>(&t->ql[lane], wpol);
@@ -317,12 +317,7 @@ __device__ __forceinline__ void mma_raw_tile_step(const RawTile<Fmt>& rt,
         a2 = ((rt.ql.x >> 4) & 0x0F0F0F0Fu) | ((q32 << 3) & 0x10101010u);
         a1 = ((rt.ql.y >> 0) & 0x0F0F0F0Fu) | ((q32 << 2) & 0x10101010u);
         a3 = ((rt.ql.y >> 4) & 0x0F0F0F0Fu) | ((q32 << 1) & 0x10101010u);
-        const float2 f0 = __half22float2(rt.dm0);
-        const float2 f1 = __half22float2(rt.dm1);
-        dw0 = f0.x;
-        dm0 = f0.y;
-        dw1 = f1.x;
-        dm1 = f1.y;
+        detail::decode_q5k_scale_bits(rt.sb, dw0, dm0, dw1, dm1);
     } else if constexpr (Fmt == weights::DenseFormat::q6_k) {
         a0 = static_cast<uint32_t>(__vsub4(
             static_cast<int>(((rt.ql.x >> 0) & 0x0F0F0F0Fu) | ((rt.qh << 4) & 0x30303030u)),
@@ -737,8 +732,32 @@ repack_s8tc_kernel(const uint8_t* __restrict__ src_raw, void* __restrict__ dst_t
         }
         t->qh[lane] = qh;
         if (gth == 0) {
-            t->dm[gid] = __floats2half2_rn(dw0, dm0);
-            t->dm[gid + 8] = __floats2half2_rn(dw1, dm1);
+            uint8_t sc0 = 0, mn0 = 0, sc1 = 0, mn1 = 0;
+            const std::size_t sb_off = static_cast<std::size_t>(blk >> 3) * sizeof(BlockQ5_K) + 4u;
+            if (r0 < rows) {
+                decode_k4_scale_min(blk & 7, src_raw + static_cast<std::size_t>(r0) * row_bytes + sb_off,
+                                    sc0, mn0);
+            }
+            if (r1 < rows) {
+                decode_k4_scale_min(blk & 7, src_raw + static_cast<std::size_t>(r1) * row_bytes + sb_off,
+                                    sc1, mn1);
+            }
+            t->sl[gid] = static_cast<uint16_t>(static_cast<uint32_t>(sc0) |
+                                               (static_cast<uint32_t>(mn0) << 6) |
+                                               ((static_cast<uint32_t>(sc1) & 15u) << 12));
+            t->sh[gid] = static_cast<uint8_t>((static_cast<uint32_t>(sc1) >> 4) |
+                                              (static_cast<uint32_t>(mn1) << 2));
+        }
+        if (lane < 2) {
+            const int r = tile_idx * 16 + (blk & 7) + lane * 8;
+            uint32_t hd = 0u;
+            if (r < rows) {
+                const uint8_t* bp = src_raw + static_cast<std::size_t>(r) * row_bytes +
+                                    static_cast<std::size_t>(blk >> 3) * sizeof(BlockQ5_K);
+                hd = static_cast<uint32_t>(load_u16_unaligned(bp)) |
+                     (static_cast<uint32_t>(load_u16_unaligned(bp + 2)) << 16);
+            }
+            t->hd[lane] = hd;
         }
     } else if constexpr (Fmt == weights::DenseFormat::q6_k) {
         auto* t = static_cast<detail::S8tcTileQ6_K*>(dst_tiles) + wid;
@@ -794,8 +813,9 @@ dequant_s8tc_bf16_kernel(const uint8_t* __restrict__ w_tiles, __nv_bfloat16* __r
 
     uint32_t a0 = 0u, a1 = 0u, a2 = 0u, a3 = 0u;
     float dw0 = 0.0f, dm0 = 0.0f, dw1 = 0.0f, dm1 = 0.0f;
-    detail::unpack_s8tc_tile<Fmt, l2::Evict::none>(w_tiles + static_cast<std::size_t>(wid) * k_tb,
-                                                   lane, gid, 0ULL, a0, a1, a2, a3, dw0, dm0, dw1,
+    detail::unpack_s8tc_tile<Fmt, l2::Evict::none>(
+        w_tiles + static_cast<std::size_t>(tile_idx) * static_cast<std::size_t>(n_blks) * k_tb, blk,
+        lane, gid, 0ULL, a0, a1, a2, a3, dw0, dm0, dw1,
                                                    dm1);
 
     auto store4 = [&](int r, int k_off, uint32_t word, float dw, float dm, bool hi_q6) {
@@ -860,7 +880,7 @@ __device__ __forceinline__ void reduce_fp8_amax_range(const uint8_t* __restrict_
     for (int blk = blk_begin + wid; blk < blk_end; blk += 4) {
         uint32_t a0 = 0u, a1 = 0u, a2 = 0u, a3 = 0u;
         float dw0 = 0.0f, dm0 = 0.0f, dw1 = 0.0f, dm1 = 0.0f;
-        detail::unpack_s8tc_tile<Fmt, l2::Evict::none>(tp + static_cast<std::size_t>(blk) * k_tb,
+        detail::unpack_s8tc_tile<Fmt, l2::Evict::none>(tp, blk,
                                                        lane, gid, 0ULL, a0, a1, a2, a3, dw0, dm0,
                                                        dw1, dm1);
         float f[4];
@@ -905,7 +925,7 @@ __device__ __forceinline__ void write_8bit_range(const uint8_t* __restrict__ tp,
     for (int blk = blk_begin + wid; blk < blk_end; blk += 4) {
         uint32_t a0 = 0u, a1 = 0u, a2 = 0u, a3 = 0u;
         float dw0 = 0.0f, dm0 = 0.0f, dw1 = 0.0f, dm1 = 0.0f;
-        detail::unpack_s8tc_tile<Fmt, l2::Evict::none>(tp + static_cast<std::size_t>(blk) * k_tb,
+        detail::unpack_s8tc_tile<Fmt, l2::Evict::none>(tp, blk,
                                                        lane, gid, 0ULL, a0, a1, a2, a3, dw0, dm0,
                                                        dw1, dm1);
         const int k0 = blk * 32 + gth * 4;
@@ -1074,31 +1094,35 @@ s8tc_gemv_16r_sk_kernel(const uint8_t* __restrict__ w_tiles, const int32_t* __re
 
     if (wid < n_blks) {
         if constexpr (BT >= 2) {
-            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(
-                tp + static_cast<std::size_t>(wid) * k_tb, lane, gid, wpol);
+            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, wid, lane, gid, wpol);
             pdl_wait();
             mma_raw_tile_step<Fmt, BT>(cur, q8_qs_sub, q8_ds_sub, n_blks, wid, loc_m, gid, gth,
                                        acc);
             for (int blk = wid + Warps; blk < n_blks; blk += Warps) {
-                cur = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(blk) * k_tb, lane,
+                cur = fetch_raw_tile<Fmt, Evict>(tp, blk, lane,
                                                  gid, wpol);
                 mma_raw_tile_step<Fmt, BT>(cur, q8_qs_sub, q8_ds_sub, n_blks, blk, loc_m, gid, gth,
                                            acc);
             }
         } else {
-            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(
-                tp + static_cast<std::size_t>(wid) * k_tb, lane, gid, wpol);
+            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, wid, lane, gid, wpol);
             pdl_wait();
-            for (int blk = wid; blk < n_blks; blk += Warps) {
+            auto step = [&](int blk) {
                 RawTile<Fmt> nxt{};
                 const int nblk = blk + Warps;
-                if (nblk < n_blks) {
-                    nxt = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(nblk) * k_tb,
-                                                     lane, gid, wpol);
-                }
+                if (nblk < n_blks) nxt = fetch_raw_tile<Fmt, Evict>(tp, nblk, lane, gid, wpol);
                 mma_raw_tile_step<Fmt, 1, IsM1, IsM1>(cur, q8_qs_sub, q8_ds_sub, n_blks, blk,
                                                       loc_m, gid, gth, acc);
                 cur = nxt;
+            };
+            if constexpr (Fmt == weights::DenseFormat::q5_k && IsM1 && Warps == 4) {
+#pragma unroll 4
+                for (int blk = wid; blk < n_blks; blk += Warps) step(blk);
+            } else if constexpr (Fmt == weights::DenseFormat::q5_k) {
+#pragma unroll 2
+                for (int blk = wid; blk < n_blks; blk += Warps) step(blk);
+            } else {
+                for (int blk = wid; blk < n_blks; blk += Warps) step(blk);
             }
         }
     } else {
@@ -1197,15 +1221,13 @@ s8tc_gemv_q8_m1_4r_kernel(const uint8_t* __restrict__ w_tiles, const int32_t* __
     const int blk_start = wid * 4 + sub_b;
     if (blk_start < n_blks) {
         RawTile<weights::DenseFormat::q8_0> cur =
-            fetch_raw_tile<weights::DenseFormat::q8_0, Evict>(
-                tp + static_cast<std::size_t>(blk_start) * k_tb, tile_lane, gid, wpol);
+            fetch_raw_tile<weights::DenseFormat::q8_0, Evict>(tp, blk_start, tile_lane, gid, wpol);
         pdl_wait();
         for (int blk = blk_start; blk < n_blks; blk += 16) {
             RawTile<weights::DenseFormat::q8_0> nxt{};
             const int nblk = blk + 16;
             if (nblk < n_blks) {
-                nxt = fetch_raw_tile<weights::DenseFormat::q8_0, Evict>(
-                    tp + static_cast<std::size_t>(nblk) * k_tb, tile_lane, gid, wpol);
+                nxt = fetch_raw_tile<weights::DenseFormat::q8_0, Evict>(tp, nblk, tile_lane, gid, wpol);
             }
             dp4a_q8_tile_step_m1(cur, q8_qs, q8_ds, blk, gth, acc0, acc1);
             cur = nxt;
@@ -1271,14 +1293,13 @@ s8tc_gemv_16r_splitk_fused_kernel(const uint8_t* __restrict__ w_tiles,
     float acc[1][4] = {{0.0f, 0.0f, 0.0f, 0.0f}};
     const int first_blk = blk0 + wid;
     if (first_blk < blk1) {
-        RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(
-            tp + static_cast<std::size_t>(first_blk) * k_tb, lane, gid, wpol);
+        RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, first_blk, lane, gid, wpol);
         pdl_wait();
         for (int blk = first_blk; blk < blk1; blk += 4) {
             RawTile<Fmt> nxt{};
             const int nblk = blk + 4;
             if (nblk < blk1) {
-                nxt = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(nblk) * k_tb, lane,
+                nxt = fetch_raw_tile<Fmt, Evict>(tp, nblk, lane,
                                                  gid, wpol);
             }
             mma_raw_tile_step<Fmt, 1, IsM1, IsM1>(cur, q8_qs, q8_ds, n_blks, blk, active_m, gid,
@@ -1386,31 +1407,31 @@ __device__ __forceinline__ void accumulate_s8tc_k_loop(
     constexpr std::size_t k_tb = detail::s8tc_tile_bytes_ct<Fmt>();
     if (n_blks == 8) {
         if constexpr (BT == 1) {
-            RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp + 0u * k_tb, lane, gid, wpol);
-            RawTile<Fmt> r1 = fetch_raw_tile<Fmt, Evict>(tp + 1u * k_tb, lane, gid, wpol);
-            RawTile<Fmt> r2 = fetch_raw_tile<Fmt, Evict>(tp + 2u * k_tb, lane, gid, wpol);
-            RawTile<Fmt> r3 = fetch_raw_tile<Fmt, Evict>(tp + 3u * k_tb, lane, gid, wpol);
+            RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp, 0, lane, gid, wpol);
+            RawTile<Fmt> r1 = fetch_raw_tile<Fmt, Evict>(tp, 1, lane, gid, wpol);
+            RawTile<Fmt> r2 = fetch_raw_tile<Fmt, Evict>(tp, 2, lane, gid, wpol);
+            RawTile<Fmt> r3 = fetch_raw_tile<Fmt, Evict>(tp, 3, lane, gid, wpol);
             pdl_wait();
             mma_raw_tile_step<Fmt, BT>(r0, q8_qs_sub, q8_ds_sub, 8, 0, loc_m, gid, gth, acc);
-            r0 = fetch_raw_tile<Fmt, Evict>(tp + 4u * k_tb, lane, gid, wpol);
+            r0 = fetch_raw_tile<Fmt, Evict>(tp, 4, lane, gid, wpol);
             mma_raw_tile_step<Fmt, BT>(r1, q8_qs_sub, q8_ds_sub, 8, 1, loc_m, gid, gth, acc);
-            r1 = fetch_raw_tile<Fmt, Evict>(tp + 5u * k_tb, lane, gid, wpol);
+            r1 = fetch_raw_tile<Fmt, Evict>(tp, 5, lane, gid, wpol);
             mma_raw_tile_step<Fmt, BT>(r2, q8_qs_sub, q8_ds_sub, 8, 2, loc_m, gid, gth, acc);
-            r2 = fetch_raw_tile<Fmt, Evict>(tp + 6u * k_tb, lane, gid, wpol);
+            r2 = fetch_raw_tile<Fmt, Evict>(tp, 6, lane, gid, wpol);
             mma_raw_tile_step<Fmt, BT>(r3, q8_qs_sub, q8_ds_sub, 8, 3, loc_m, gid, gth, acc);
-            r3 = fetch_raw_tile<Fmt, Evict>(tp + 7u * k_tb, lane, gid, wpol);
+            r3 = fetch_raw_tile<Fmt, Evict>(tp, 7, lane, gid, wpol);
             mma_raw_tile_step<Fmt, BT>(r0, q8_qs_sub, q8_ds_sub, 8, 4, loc_m, gid, gth, acc);
             mma_raw_tile_step<Fmt, BT>(r1, q8_qs_sub, q8_ds_sub, 8, 5, loc_m, gid, gth, acc);
             mma_raw_tile_step<Fmt, BT>(r2, q8_qs_sub, q8_ds_sub, 8, 6, loc_m, gid, gth, acc);
             mma_raw_tile_step<Fmt, BT>(r3, q8_qs_sub, q8_ds_sub, 8, 7, loc_m, gid, gth, acc);
         } else {
-            RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp + 0u * k_tb, lane, gid, wpol);
+            RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp, 0, lane, gid, wpol);
             pdl_wait();
 #pragma unroll
             for (int blk = 0; blk < 8; ++blk) {
                 RawTile<Fmt> r1{};
                 if (blk + 1 < 8) {
-                    r1 = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(blk + 1) * k_tb,
+                    r1 = fetch_raw_tile<Fmt, Evict>(tp, blk + 1,
                                                     lane, gid, wpol);
                 }
                 mma_raw_tile_step<Fmt, BT>(r0, q8_qs_sub, q8_ds_sub, 8, blk, loc_m, gid, gth, acc);
@@ -1419,22 +1440,22 @@ __device__ __forceinline__ void accumulate_s8tc_k_loop(
         }
     } else if (n_blks > 0) {
         if constexpr (BT >= 2) {
-            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, lane, gid, wpol);
+            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, 0, lane, gid, wpol);
             pdl_wait();
             mma_raw_tile_step<Fmt, BT>(cur, q8_qs_sub, q8_ds_sub, n_blks, 0, loc_m, gid, gth, acc);
             for (int blk = 1; blk < n_blks; ++blk) {
-                cur = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(blk) * k_tb, lane,
+                cur = fetch_raw_tile<Fmt, Evict>(tp, blk, lane,
                                                  gid, wpol);
                 mma_raw_tile_step<Fmt, BT>(cur, q8_qs_sub, q8_ds_sub, n_blks, blk, loc_m, gid, gth,
                                            acc);
             }
         } else {
-            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, lane, gid, wpol);
+            RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, 0, lane, gid, wpol);
             pdl_wait();
             for (int blk = 0; blk < n_blks; ++blk) {
                 RawTile<Fmt> nxt{};
                 if (blk + 1 < n_blks) {
-                    nxt = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(blk + 1) * k_tb,
+                    nxt = fetch_raw_tile<Fmt, Evict>(tp, blk + 1,
                                                      lane, gid, wpol);
                 }
                 mma_raw_tile_step<Fmt, BT>(cur, q8_qs_sub, q8_ds_sub, n_blks, blk, loc_m, gid, gth,
@@ -1634,21 +1655,21 @@ s8tc_gated_mix_split_kernel(const uint8_t* __restrict__ w_tiles, const int32_t* 
     constexpr std::size_t k_tb = detail::s8tc_tile_bytes_ct<Fmt>();
     const int blk0 = wid_k * (8 / k_k_warps);
     const uint8_t* tp =
-        w_tiles + (static_cast<std::size_t>(tile_idx) * 8u + static_cast<std::size_t>(blk0)) * k_tb;
+        w_tiles + static_cast<std::size_t>(tile_idx) * 8u * k_tb;
     const uint64_t wpol = l2::policy<Evict>();
 
     float acc[1][4] = {{0.0f, 0.0f, 0.0f, 0.0f}};
     if constexpr (SplitS == 4) {
-        const RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp + 0u * k_tb, lane, gid, wpol);
-        const RawTile<Fmt> r1 = fetch_raw_tile<Fmt, Evict>(tp + 1u * k_tb, lane, gid, wpol);
+        const RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp, blk0 + 0, lane, gid, wpol);
+        const RawTile<Fmt> r1 = fetch_raw_tile<Fmt, Evict>(tp, blk0 + 1, lane, gid, wpol);
         pdl_wait();
         mma_raw_tile_step<Fmt, 1, IsM1>(r0, q8_qs, q8_ds, 8, blk0 + 0, m_eff, gid, gth, acc);
         mma_raw_tile_step<Fmt, 1, IsM1>(r1, q8_qs, q8_ds, 8, blk0 + 1, m_eff, gid, gth, acc);
     } else {
-        const RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp + 0u * k_tb, lane, gid, wpol);
-        const RawTile<Fmt> r1 = fetch_raw_tile<Fmt, Evict>(tp + 1u * k_tb, lane, gid, wpol);
-        const RawTile<Fmt> r2 = fetch_raw_tile<Fmt, Evict>(tp + 2u * k_tb, lane, gid, wpol);
-        const RawTile<Fmt> r3 = fetch_raw_tile<Fmt, Evict>(tp + 3u * k_tb, lane, gid, wpol);
+        const RawTile<Fmt> r0 = fetch_raw_tile<Fmt, Evict>(tp, blk0 + 0, lane, gid, wpol);
+        const RawTile<Fmt> r1 = fetch_raw_tile<Fmt, Evict>(tp, blk0 + 1, lane, gid, wpol);
+        const RawTile<Fmt> r2 = fetch_raw_tile<Fmt, Evict>(tp, blk0 + 2, lane, gid, wpol);
+        const RawTile<Fmt> r3 = fetch_raw_tile<Fmt, Evict>(tp, blk0 + 3, lane, gid, wpol);
         pdl_wait();
         mma_raw_tile_step<Fmt, 1, IsM1>(r0, q8_qs, q8_ds, 8, blk0 + 0, m_eff, gid, gth, acc);
         mma_raw_tile_step<Fmt, 1, IsM1>(r1, q8_qs, q8_ds, 8, blk0 + 1, m_eff, gid, gth, acc);
@@ -1844,14 +1865,13 @@ s8tc_silu_q8_fused_kernel(const uint8_t* __restrict__ w_tiles, const int32_t* __
     if (row0 < rows && blk_start < blk1) {
         const uint8_t* tp =
             w_tiles + static_cast<std::size_t>(tile_idx) * static_cast<std::size_t>(n_blks) * k_tb;
-        RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(
-            tp + static_cast<std::size_t>(blk_start) * k_tb, lane, gid, wpol);
+        RawTile<Fmt> cur = fetch_raw_tile<Fmt, Evict>(tp, blk_start, lane, gid, wpol);
         pdl_wait();
         for (int blk = blk_start; blk < blk1; blk += k_warps) {
             RawTile<Fmt> nxt{};
             const int nblk = blk + k_warps;
             if (nblk < blk1) {
-                nxt = fetch_raw_tile<Fmt, Evict>(tp + static_cast<std::size_t>(nblk) * k_tb, lane,
+                nxt = fetch_raw_tile<Fmt, Evict>(tp, nblk, lane,
                                                  gid, wpol);
             }
             mma_raw_tile_step<Fmt, 1, IsM1, IsM1>(cur, q8_qs, q8_ds, n_blks, blk, active_m, gid,
@@ -2017,19 +2037,15 @@ s8tc_swiglu_q8_kernel(const uint8_t* __restrict__ w_gate_tiles,
     float acc_g[1][4] = {{0.0f, 0.0f, 0.0f, 0.0f}};
     float acc_u[1][4] = {{0.0f, 0.0f, 0.0f, 0.0f}};
     if (blk_start < blk1) {
-        RawTile<Fmt> cg = fetch_raw_tile<Fmt, Evict>(
-            tp_g + static_cast<std::size_t>(blk_start) * k_tb, lane, gid, wpol);
-        RawTile<Fmt> cu = fetch_raw_tile<Fmt, Evict>(
-            tp_u + static_cast<std::size_t>(blk_start) * k_tb, lane, gid, wpol);
+        RawTile<Fmt> cg = fetch_raw_tile<Fmt, Evict>(tp_g, blk_start, lane, gid, wpol);
+        RawTile<Fmt> cu = fetch_raw_tile<Fmt, Evict>(tp_u, blk_start, lane, gid, wpol);
         pdl_wait();
-        for (int blk = blk_start; blk < blk1; blk += 4) {
+        auto step = [&](int blk) {
             RawTile<Fmt> ng{}, nu{};
             const int nblk = blk + 4;
             if (nblk < blk1) {
-                ng = fetch_raw_tile<Fmt, Evict>(tp_g + static_cast<std::size_t>(nblk) * k_tb, lane,
-                                                gid, wpol);
-                nu = fetch_raw_tile<Fmt, Evict>(tp_u + static_cast<std::size_t>(nblk) * k_tb, lane,
-                                                gid, wpol);
+                ng = fetch_raw_tile<Fmt, Evict>(tp_g, nblk, lane, gid, wpol);
+                nu = fetch_raw_tile<Fmt, Evict>(tp_u, nblk, lane, gid, wpol);
             }
             mma_raw_tile_step<Fmt, 1, IsM1>(cg, q8_qs, q8_ds, n_blks, blk, active_m, gid, gth,
                                             acc_g);
@@ -2037,6 +2053,12 @@ s8tc_swiglu_q8_kernel(const uint8_t* __restrict__ w_gate_tiles,
                                             acc_u);
             cg = ng;
             cu = nu;
+        };
+        if constexpr (Fmt == weights::DenseFormat::q5_k) {
+#pragma unroll 4
+            for (int blk = blk_start; blk < blk1; blk += 4) step(blk);
+        } else {
+            for (int blk = blk_start; blk < blk1; blk += 4) step(blk);
         }
     } else {
         pdl_wait();

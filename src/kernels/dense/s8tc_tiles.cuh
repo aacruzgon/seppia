@@ -45,9 +45,49 @@ static_assert(sizeof(S8tcTileQ4_K) == 320);
 struct alignas(16) S8tcTileQ5_K {
     uint2 ql[32];
     uint16_t qh[32];
-    __half2 dm[16];
+    uint16_t sl[8];
+    uint8_t sh[8];
+    uint32_t hd[2];
 };
-static_assert(sizeof(S8tcTileQ5_K) == 384);
+static_assert(sizeof(S8tcTileQ5_K) == 352 && offsetof(S8tcTileQ5_K, hd) % 8 == 0);
+
+struct Q5kScaleBits {
+    uint32_t sl;
+    uint32_t sh;
+    uint32_t hd0;
+    uint32_t hd1;
+};
+
+__device__ __forceinline__ float q5k_scaled_half(uint32_t h16, uint32_t q) {
+    const float base = __half2float(__ushort_as_half(static_cast<unsigned short>(h16 & 0xFFFFu)));
+    return __half2float(__float2half_rn(base * static_cast<float>(q)));
+}
+
+__device__ __forceinline__ Q5kScaleBits load_q5k_scale_bits(const S8tcTileQ5_K* tile, int blk,
+                                                            int gid) {
+    const S8tcTileQ5_K* grp = tile - (blk & 7);
+    const uint2 hd = __ldg(reinterpret_cast<const uint2*>(grp[gid].hd));
+    return {static_cast<uint32_t>(__ldg(&tile->sl[gid])),
+            static_cast<uint32_t>(__ldg(&tile->sh[gid])), hd.x, hd.y};
+}
+
+__device__ __forceinline__ void decode_q5k_scale_bits(const Q5kScaleBits& b, float& dw0,
+                                                      float& dm0, float& dw1, float& dm1) {
+    dw0 = q5k_scaled_half(b.hd0, b.sl & 63u);
+    dm0 = q5k_scaled_half(b.hd0 >> 16, (b.sl >> 6) & 63u);
+    dw1 = q5k_scaled_half(b.hd1, (b.sl >> 12) | ((b.sh & 3u) << 4));
+    dm1 = q5k_scaled_half(b.hd1 >> 16, b.sh >> 2);
+}
+
+__device__ __forceinline__ float2 q5k_row_scale(const S8tcTileQ5_K* tile, int blk, int r) {
+    const S8tcTileQ5_K* grp = tile - (blk & 7);
+    const uint32_t sl = __ldg(&tile->sl[r & 7]);
+    const uint32_t sh = __ldg(&tile->sh[r & 7]);
+    const uint32_t hd = __ldg(&grp[r & 7].hd[r >> 3]);
+    const uint32_t sc = (r < 8) ? (sl & 63u) : ((sl >> 12) | ((sh & 3u) << 4));
+    const uint32_t mn = (r < 8) ? ((sl >> 6) & 63u) : (sh >> 2);
+    return make_float2(q5k_scaled_half(hd, sc), q5k_scaled_half(hd >> 16, mn));
+}
 
 struct alignas(16) S8tcTileQ6_K {
     uint2 ql[32];
@@ -82,10 +122,12 @@ __host__ __device__ constexpr std::size_t s8tc_tile_bytes_ct() noexcept {
 }
 
 template <weights::DenseFormat Fmt, l2::Evict Evict>
-__device__ __forceinline__ void unpack_s8tc_tile(const void* __restrict__ tile_ptr, int lane,
-                                                 int gid, uint64_t wpol, uint32_t& a0, uint32_t& a1,
-                                                 uint32_t& a2, uint32_t& a3, float& dw0, float& dm0,
-                                                 float& dw1, float& dm1) {
+__device__ __forceinline__ void unpack_s8tc_tile(const uint8_t* __restrict__ row_base, int blk,
+                                                 int lane, int gid, uint64_t wpol, uint32_t& a0,
+                                                 uint32_t& a1, uint32_t& a2, uint32_t& a3,
+                                                 float& dw0, float& dm0, float& dw1, float& dm1) {
+    const void* tile_ptr =
+        row_base + static_cast<std::size_t>(blk) * s8tc_tile_bytes_ct<Fmt>();
     if constexpr (Fmt == weights::DenseFormat::q4_0) {
         const auto* t = static_cast<const S8tcTileQ4_0*>(tile_ptr);
         const uint2 ql = l2::ld_stream_u2<Evict>(&t->ql[lane], wpol);
@@ -147,12 +189,7 @@ __device__ __forceinline__ void unpack_s8tc_tile(const void* __restrict__ tile_p
         a2 = ((ql.x >> 4) & 0x0F0F0F0Fu) | ((q32 << 3) & 0x10101010u);
         a1 = ((ql.y >> 0) & 0x0F0F0F0Fu) | ((q32 << 2) & 0x10101010u);
         a3 = ((ql.y >> 4) & 0x0F0F0F0Fu) | ((q32 << 1) & 0x10101010u);
-        const float2 f0 = __half22float2(__ldg(&t->dm[gid]));
-        const float2 f1 = __half22float2(__ldg(&t->dm[gid + 8]));
-        dw0 = f0.x;
-        dm0 = f0.y;
-        dw1 = f1.x;
-        dm1 = f1.y;
+        decode_q5k_scale_bits(load_q5k_scale_bits(t, blk, gid), dw0, dm0, dw1, dm1);
     } else if constexpr (Fmt == weights::DenseFormat::q6_k) {
         const auto* t = static_cast<const S8tcTileQ6_K*>(tile_ptr);
         const uint2 ql = l2::ld_stream_u2<Evict>(&t->ql[lane], wpol);
