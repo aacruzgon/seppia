@@ -1344,9 +1344,11 @@ bool run_s8tc_golden(const GpuContext& ctx, const char* spec) {
     char tag[128];
 
     struct Shape { F fmt; int rows, cols; std::vector<int> ms; };
-    const std::vector<Shape> shapes{{F::q5_k, 12288, 2048, {1, 2, 3, 4, 5, 6, 7, 8}},
+    const std::vector<Shape> shapes{{F::q5_k, 12288, 2048, {1, 2, 3, 4, 5, 6, 7, 8, 16, 96, 256}},
                                     {F::q5_k, 9216, 2048, {1, 3, 8}},
-                                    {F::q5_k, 2048, 4096, {1, 2, 3, 4, 5, 6, 7, 8, 16, 32}},
+                                    {F::q5_k, 2048, 4096,
+                                     {1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 24, 32, 48, 64, 96, 128, 256}},
+                                    {F::q5_k, 2064, 256, {1, 3, 8, 16, 96}},
                                     {F::q5_k, 2048, 512, {1, 2, 3, 8}},
                                     {F::q8_0, 2048, 4096, {1, 3, 8}},
                                     {F::q4_k, 2048, 4096, {1, 3, 8}},
@@ -1363,6 +1365,16 @@ bool run_s8tc_golden(const GpuContext& ctx, const char* spec) {
             std::snprintf(tag, sizeof(tag), "dequant %.*s [%d,%d]", static_cast<int>(fn.size()), fn.data(),
                           sh.rows, sh.cols);
             g.record(tag, dq.download());
+            DeviceArray<int8_t> q8(sz(sh.rows, sh.cols));
+            DeviceArray<uint8_t> f8(sz(sh.rows, sh.cols));
+            DeviceArray<float> sc8(sz(sh.rows)), scf(sz(sh.rows));
+            dense::dequant_int8_rows(w, q8.get(), sc8.get(), s);
+            dense::dequant_fp8_rows(w, f8.get(), scf.get(), s);
+            ctx.sync();
+            g.record(std::string(tag) + " int8", q8.download());
+            g.record(std::string(tag) + " int8 scales", sc8.download());
+            g.record(std::string(tag) + " fp8", f8.download());
+            g.record(std::string(tag) + " fp8 scales", scf.download());
         }
         for (int m : sh.ms) {
             const std::vector<float> x = randn_bf16(rng, sz(m, sh.cols), 0.5);
