@@ -385,6 +385,10 @@ moe_up_s8tc_m1_kernel(const uint16_t* __restrict__ x, const int32_t* __restrict_
     auto* q_ds = reinterpret_cast<float2*>(dyn_smem + static_cast<std::size_t>(n_blks) * 32u);
 
     pdl_wait();
+    if (top_k <= 32) {
+        const int e_lane = lane < top_k ? pdl_load_dep_i32(idx + lane) : -1;
+        if (__ballot_sync(0xFFFFFFFFu, e_lane >= 0) == 0u) return;
+    }
     if (warp == 0) {
         compact_unique_any_experts_warp0(idx, nullptr, top_k, uexp, umask, nullptr, &nuniq);
     }

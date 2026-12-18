@@ -2394,6 +2394,263 @@ bool test_prefill_moe_nvfp4_120a(const GpuContext& ctx, Rng& rng) {
     return ok;
 }
 
+constexpr int k_kq_experts = 24;
+
+struct KqExperts {
+    DeviceArray<uint8_t> w13, w2;
+    weights::Expert desc{};
+
+    KqExperts(const GpuContext& ctx, Rng& rng, const moe::Shape& sh, weights::ExpertFormat f_up,
+              weights::ExpertFormat f_dn, weights::GateUpLayout layout, bool up_s8tc)
+        : w13(fill(rng, f_up, 2 * sh.inter, sh.hidden)), w2(fill(rng, f_dn, sh.hidden, sh.inter)) {
+        if (up_s8tc) {
+            SEPPIA_TEST_CHECK(kq::supports_moe_s8tc_gate_up(f_up, layout, sh.inter, sh.hidden));
+            moe::repack_s8tc_inplace(w13.get(), k_kq_experts, 2 * sh.inter, sh.hidden, f_up,
+                                     ctx.stream.get());
+            ctx.sync();
+        }
+        desc.w13 = w13.get();
+        desc.w2 = w2.get();
+        desc.w13_format = f_up;
+        desc.w2_format = f_dn;
+        desc.w13_layout = up_s8tc ? weights::ExpertLayout::s8tc_16x256 : weights::ExpertLayout::row_major;
+        desc.w2_layout = weights::ExpertLayout::row_major;
+        desc.gate_up = layout;
+    }
+
+    static std::vector<uint8_t> fill(Rng& rng, weights::ExpertFormat fmt, int rows, int cols) {
+        const weights::Storage st = gguf_storage_of(fmt);
+        const std::size_t rb = weights::storage_bytes(st, sz(cols)).value();
+        std::vector<uint8_t> raw(sz(k_kq_experts, rows) * rb);
+        for (std::size_t r = 0; r < sz(k_kq_experts, rows); ++r) {
+            fill_gguf_row(rng, st, raw.data() + r * rb, cols, 0.03, GgufProfile::moe);
+        }
+        return raw;
+    }
+};
+
+struct KqCombo {
+    const char* tag;
+    weights::ExpertFormat up, dn;
+    weights::GateUpLayout layout;
+    bool s8tc;
+};
+
+constexpr KqCombo k_kq_combos[] = {
+    {"q4k-s8tc/q6k", weights::ExpertFormat::q4_k, weights::ExpertFormat::q6_k, weights::GateUpLayout::split, true},
+    {"q5k-split/q5k", weights::ExpertFormat::q5_k, weights::ExpertFormat::q5_k, weights::GateUpLayout::split, false},
+    {"q5k-inter/q6k", weights::ExpertFormat::q5_k, weights::ExpertFormat::q6_k, weights::GateUpLayout::interleaved, false},
+    {"q4k-row/q4k", weights::ExpertFormat::q4_k, weights::ExpertFormat::q4_k, weights::GateUpLayout::split, false},
+};
+
+uint64_t kq_hash(const void* p, std::size_t n) {
+    uint64_t h = 1469598103934665603ull;
+    const auto* b = static_cast<const uint8_t*>(p);
+    for (std::size_t i = 0; i < n; ++i) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
+
+enum class KqDead { none, dup, neg };
+
+void kq_route(Rng& rng, int m, int top_k, KqDead dead, std::vector<int32_t>& idx, std::vector<float>& wts) {
+    idx = make_routing(rng, m, top_k, k_kq_experts);
+    wts.resize(idx.size());
+    for (float& w : wts) w = static_cast<float>(rng.uniform(0.01, 0.3));
+    if (dead == KqDead::none) return;
+    for (int t = 0; t < m; ++t) {
+        for (int k = 1; k < top_k; ++k) {
+            if (rng.next() % 4 != 0) continue;
+            const std::size_t i = sz(t, top_k) + sz(k);
+            idx[i] = dead == KqDead::dup ? idx[sz(t, top_k)] : -1;
+            wts[i] = 0.0f;
+        }
+    }
+}
+
+void run_kq_dump(const GpuContext& ctx) {
+    const moe::Shape sh = nn::moe_shape(ModelConfig::qwen4_35b_a3b());
+    Rng rng(20261218);
+    const Stream s = ctx.stream.get();
+    const moe::LaunchPolicy pol = nn::moe_policy(ctx.facts, ctx.paths);
+    moe::LaunchPolicy pol_wide = pol;
+    pol_wide.sms = 256;
+    MoeWs mws(pol_wide, moe::k_max_decode_m, 0, sh);
+    auto ws = mws.view();
+    DeviceArray<uint16_t> dx(to_bf16(rand_uniform_vec(rng, sz(8, sh.hidden), -2.0, 2.0)));
+    DeviceArray<uint16_t> dact(sz(8, sh.top_k, sh.inter));
+    DeviceArray<float> dout(sz(8, sh.hidden));
+    auto dump = [&](const char* line, int m) {
+        ctx.sync();
+        const auto act = dact.download();
+        const auto out = dout.download();
+        std::printf("KQDUMP %s act=%016llx out=%016llx\n", line,
+                    static_cast<unsigned long long>(kq_hash(act.data(), sz(m, sh.top_k, sh.inter) * 2u)),
+                    static_cast<unsigned long long>(kq_hash(out.data(), sz(m, sh.hidden) * 4u)));
+    };
+    for (const KqCombo& c : k_kq_combos) {
+        const KqExperts ex(ctx, rng, sh, c.up, c.dn, c.layout, c.s8tc);
+        for (const auto& [pname, p] : {std::pair{"base", pol}, std::pair{"wide", pol_wide}}) {
+            for (int m : {1, 2, 3, 4, 6, 8}) {
+                for (KqDead dead : {KqDead::none, m == 1 ? KqDead::dup : KqDead::neg}) {
+                    for (int rep = 0; rep < 3; ++rep) {
+                        std::vector<int32_t> idx;
+                        std::vector<float> wts;
+                        kq_route(rng, m, sh.top_k, dead, idx, wts);
+                        DeviceArray<int32_t> didx(idx);
+                        DeviceArray<float> dwts(wts);
+                        dact.poison(0x5a, s);
+                        dout.poison(0x3c, s);
+                        moe::up(dx.get(), m, didx.get(), ex.desc, dact.get(), p, s, sh, nullptr, &ws);
+                        moe::down(dact.get(), m, didx.get(), dwts.get(), ex.desc, nullptr, nullptr,
+                                  dout.get(), nullptr, ws, p, s, sh);
+                        char line[128];
+                        std::snprintf(line, sizeof(line), "%s %s m=%d dead=%d rep=%d", c.tag, pname, m,
+                                      static_cast<int>(dead), rep);
+                        dump(line, m);
+                    }
+                }
+                if (!moe::up_skips_negative_idx(ex.desc, m, sh)) continue;
+                std::vector<int32_t> idx;
+                std::vector<float> wts;
+                kq_route(rng, m, sh.top_k, KqDead::none, idx, wts);
+                std::vector<int32_t> pass1 = idx, pass2(idx.size(), -1), none(idx.size(), -1);
+                for (std::size_t i = 0; i < idx.size(); ++i) {
+                    if (rng.next() % 5 == 0) std::swap(pass1[i], pass2[i]);
+                }
+                DeviceArray<int32_t> didx(idx), d1(pass1), d2(pass2), dn(none);
+                DeviceArray<float> dwts(wts);
+                for (int split = 0; split < 3; ++split) {
+                    dact.poison(0x5a, s);
+                    dout.poison(0x3c, s);
+                    if (split == 2) {
+                        moe::up(dx.get(), m, dn.get(), ex.desc, dact.get(), p, s, sh, nullptr, &ws);
+                    } else {
+                        moe::up(dx.get(), m, d1.get(), ex.desc, dact.get(), p, s, sh, nullptr, &ws);
+                        moe::up(dx.get(), m, (split == 0 ? d2 : dn).get(), ex.desc, dact.get(), p, s, sh,
+                                nullptr, &ws);
+                        moe::down(dact.get(), m, didx.get(), dwts.get(), ex.desc, nullptr, nullptr,
+                                  dout.get(), nullptr, ws, p, s, sh);
+                    }
+                    char line[128];
+                    std::snprintf(line, sizeof(line), "%s %s m=%d twopass=%d", c.tag, pname, m, split);
+                    dump(line, m);
+                }
+            }
+        }
+    }
+}
+
+bool test_kq_up_partial_slots(const GpuContext& ctx) {
+    const moe::Shape sh = nn::moe_shape(ModelConfig::qwen4_35b_a3b());
+    Rng rng(20261219);
+    const Stream s = ctx.stream.get();
+    const moe::LaunchPolicy pol = nn::moe_policy(ctx.facts, ctx.paths);
+    MoeWs mws(pol, moe::k_max_decode_m, 0, sh);
+    auto ws = mws.view();
+    DeviceArray<uint16_t> dx(to_bf16(rand_uniform_vec(rng, sz(3, sh.hidden), -2.0, 2.0)));
+    DeviceArray<uint16_t> dact(sz(3, sh.top_k, sh.inter));
+    bool ok = true;
+    for (const KqCombo& c : k_kq_combos) {
+        const KqExperts ex(ctx, rng, sh, c.up, c.dn, c.layout, c.s8tc);
+        for (int m : {1, 3}) {
+            for (int rep = 0; rep < 4; ++rep) {
+                std::vector<int32_t> full;
+                std::vector<float> wts;
+                kq_route(rng, m, sh.top_k, KqDead::none, full, wts);
+                std::vector<int32_t> part = full;
+                for (int32_t& e : part) {
+                    if (rep == 3 || rng.next() % 2 == 0) e = -1;
+                }
+                if (rep < 3 && std::all_of(part.begin(), part.end(), [](int32_t e) { return e < 0; })) part[0] = full[0];
+                std::vector<uint16_t> acts[2];
+                for (int v = 0; v < 2; ++v) {
+                    DeviceArray<int32_t> didx(v == 0 ? full : part);
+                    dact.poison(0x5a, s);
+                    moe::up(dx.get(), m, didx.get(), ex.desc, dact.get(), pol, s, sh, nullptr, &ws);
+                    ctx.sync();
+                    acts[v] = dact.download();
+                }
+                bool same = true;
+                for (std::size_t k = 0; k < part.size(); ++k) {
+                    for (int i = 0; i < sh.inter; ++i) {
+                        const std::size_t o = k * sz(sh.inter) + sz(i);
+                        same &= part[k] >= 0 ? acts[1][o] == acts[0][o] : acts[1][o] == 0x5a5au;
+                    }
+                }
+                if (!same) {
+                    std::printf("FAIL kq up partial slots %s m=%d rep=%d\n", c.tag, m, rep);
+                    ok = false;
+                }
+            }
+        }
+    }
+    std::printf("%s kq up with -1 slots: live rows match the all-live run bit for bit, -1 rows untouched\n",
+                ok ? "PASS" : "FAIL");
+    return ok;
+}
+
+void run_kq_bench(const GpuContext& ctx) {
+    const moe::Shape sh = nn::moe_shape(ModelConfig::qwen4_35b_a3b());
+    const Stream s = ctx.stream.get();
+    const moe::LaunchPolicy pol = nn::moe_policy(ctx.facts, ctx.paths);
+    MoeWs mws(pol, moe::k_max_decode_m, 0, sh);
+    auto ws = mws.view();
+    struct Case { int m, u; KqDead dead; bool empty; };
+    std::vector<Case> cases = {{1, 8, KqDead::none, false}, {1, 8, KqDead::dup, false},
+                               {1, 0, KqDead::none, true},  {2, 14, KqDead::none, false},
+                               {3, 18, KqDead::none, false}, {4, 22, KqDead::none, false},
+                               {8, 40, KqDead::none, false}, {3, 0, KqDead::none, true},
+                               {1, 1, KqDead::none, false},  {1, 2, KqDead::none, false},
+                               {3, 1, KqDead::none, false},  {3, 2, KqDead::none, false},
+                               {3, 3, KqDead::none, false}};
+    for (const KqCombo& c : k_kq_combos) {
+        if (!(c.s8tc || c.layout == weights::GateUpLayout::split) || c.dn == weights::ExpertFormat::q4_k) continue;
+        const std::size_t e_up = expert_code_bytes(c.up, 2 * sh.inter, sh.hidden);
+        const std::size_t e_dn = expert_code_bytes(c.dn, sh.hidden, sh.inter);
+        const int copies = static_cast<int>((std::max<std::size_t>(256ull << 20, 2 * ctx.facts.l2_bytes) +
+                                             sz(sh.experts) * e_dn - 1) / (sz(sh.experts) * e_dn));
+        std::vector<BenchExpert> pool;
+        pool.reserve(sz(copies));
+        for (int i = 0; i < copies; ++i) pool.emplace_back(s, sh, c.up, c.dn, c.layout, false);
+        for (BenchExpert& b : pool) b.desc.w13_layout = c.s8tc ? weights::ExpertLayout::s8tc_16x256 : weights::ExpertLayout::row_major;
+        for (const Case& k : cases) {
+            const int u = k.empty ? 1 : k.u;
+            const int spc = std::max(1, sh.experts / u);
+            std::vector<DeviceArray<int32_t>> didx_pool;
+            for (int i = 0; i < spc; ++i) {
+                std::vector<int32_t> idx = make_routed_idx(k.m, sh.top_k, sh.experts, u, i * u);
+                if (k.empty) std::fill(idx.begin(), idx.end(), -1);
+                if (k.dead == KqDead::dup) idx[7] = idx[0];
+                didx_pool.emplace_back(idx);
+            }
+            std::vector<float> wts(sz(k.m, sh.top_k), 0.125f);
+            if (k.dead != KqDead::none) wts[7] = 0.0f;
+            DeviceArray<float> dwts(wts);
+            DeviceArray<uint16_t> dx(sz(k.m, sh.hidden)), dact(sz(k.m, sh.top_k, sh.inter));
+            DeviceArray<float> dout(sz(k.m, sh.hidden));
+            dx.poison(0x3c, s);
+            dact.poison(0x3c, s);
+            const int n_slots = spc * copies;
+            const int live_u = k.empty ? 0 : (k.dead == KqDead::none ? u : u - 1);
+            auto time_it = [&](const char* what, std::size_t bytes, auto&& fn) {
+                const double us = bench_stream_avg_us(s, n_slots, n_slots * 4, [&](int it) { fn(it % n_slots); }, true);
+                std::printf("KQBENCH %-14s %-4s m=%d u=%2d dead=%d empty=%d : %8.2f us  %7.1f GB/s\n", c.tag, what,
+                            k.m, live_u, static_cast<int>(k.dead), k.empty ? 1 : 0, us,
+                            static_cast<double>(bytes) / (us * 1e3));
+            };
+            time_it("up", sz(live_u) * e_up, [&](int sl) {
+                moe::up(dx.get(), k.m, didx_pool[sz(sl % spc)].get(), pool[sz(sl / spc)].desc, dact.get(), pol, s, sh,
+                        nullptr, &ws);
+            });
+            if (k.empty || (k.m == 1 && k.u < sh.top_k)) continue;
+            time_it("down", sz(live_u) * e_dn, [&](int sl) {
+                moe::down(dact.get(), k.m, didx_pool[sz(sl % spc)].get(), dwts.get(), pool[sz(sl / spc)].desc, nullptr,
+                          nullptr, dout.get(), nullptr, ws, pol, s, sh);
+            });
+        }
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -2404,6 +2661,8 @@ int main() {
         GpuContext ctx;
         if (env_enabled("SEPPIA_MOE_PREFILL_BENCH")) { run_prefill_wgemm_bench(ctx); return; }
         if (env_enabled("SEPPIA_MOE_BENCH")) { run_moe_bench(ctx); return; }
+        if (env_enabled("SEPPIA_MOE_KQ_DUMP")) { run_kq_dump(ctx); return; }
+        if (env_enabled("SEPPIA_MOE_KQ_BENCH")) { run_kq_bench(ctx); return; }
         auto run_nvfp4_suite = [&]() {
             Rng nv_rng(20261215);
             return test_nvfp4_mma_atom_120a(ctx) && test_quantize_nvfp4_120a(ctx, nv_rng) &&
@@ -2528,6 +2787,7 @@ int main() {
                 run_arb({1024, 512, 16, 2, false}, layout, {F::q4_k, F::q5_k, F::q6_k, F::iq4_nl, F::iq4_xs}, false, 0.003);
             }
         }
+        ok &= test_kq_up_partial_slots(ctx);
         SEPPIA_TEST_CHECK(ok);
     });
 }
