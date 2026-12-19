@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,8 @@
 
 namespace seppia::kernels::attn {
 namespace {
+
+std::atomic<unsigned long long> g_per_head_passes{0};
 
 using namespace detail;
 
@@ -1846,10 +1849,7 @@ bool run_seal_sparse_unpack_prefill(const GqaPrefill& args, int kv_len, int gate
 
     if (can_group_sparse(args) && scratch_bytes >= l.need_1h_bytes) {
         const bool all_heads = (scratch_bytes >= l.need_all_h_bytes);
-        if (!all_heads) {
-            perf::state().note("seal_sparse_per_head",
-                               "seal sparse prefill: unpack scratch below the all-heads size, one KV head per pass");
-        }
+        if (!all_heads) g_per_head_passes.fetch_add(1, std::memory_order_relaxed);
         const int out_kv_heads = all_heads ? args.shape.kv_heads : 1;
         auto* const base = static_cast<char*>(scratch);
         std::size_t off = 0;
@@ -2059,6 +2059,10 @@ std::size_t gqa_prefill_want_scratch_bytes(const GqaPrefill& args) noexcept {
     if (!seal_sparse_eligible(args)) return 0;
     return gqa_prefill_sparse_scratch_bytes(args.format, kv_len, args.tokens, args.top_blocks,
                                             args.compress_ratio, args.shape);
+}
+
+unsigned long long gqa_prefill_take_per_head_passes() noexcept {
+    return g_per_head_passes.exchange(0, std::memory_order_relaxed);
 }
 
 std::size_t gqa_prefill_scratch_capacity() noexcept {

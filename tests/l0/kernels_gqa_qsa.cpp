@@ -661,6 +661,8 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
     DeviceArray<uint8_t> d_ws(want);
     std::vector<uint16_t> outs[k_runs];
     std::size_t shared_after[k_runs] = {0, 0, 0, 0};
+    unsigned long long per_head[k_runs] = {0, 0, 0, 0};
+    (void)attn::gqa_prefill_take_per_head_passes();
     std::size_t reserved = 0;
     const std::size_t head_want =
         attn::gqa_prefill_sparse_head_scratch_bytes(fmt, total_ctx, tokens, k_tb, k_qsa_r, k_shape);
@@ -677,15 +679,17 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
         gpu.sync();
         outs[run] = d_out.download();
         shared_after[run] = attn::gqa_prefill_release_scratch(gpu.stream.get());
+        per_head[run] = attn::gqa_prefill_take_per_head_passes();
     }
     const bool same = outs[0] == outs[1] && outs[0] == outs[2] && outs[0] == outs[3];
     const bool caller_used = shared_after[1] == 0 && shared_after[0] > 0 && shared_after[2] > 0;
-    const bool reserve_used = reserved == head_want && shared_after[3] == head_want;
+    const bool reserve_used = reserved == head_want && shared_after[3] == head_want && per_head[0] == 0 &&
+                              per_head[1] == 0 && per_head[2] == 0 && per_head[3] > 0;
     std::printf("  %s gqa_sparse_caller_scratch_%s ctx=%d pos0=%d want=%zu: outputs %s, shared scratch %zu/%zu/%zu/%zu "
-                "(reserved %zu)\n",
+                "(reserved %zu, one-head passes %llu/%llu/%llu/%llu)\n",
                 same && caller_used && reserve_used ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(),
                 total_ctx, pos0, want, same ? "bit-identical" : "DIFFER", shared_after[0], shared_after[1],
-                shared_after[2], shared_after[3], reserved);
+                shared_after[2], shared_after[3], reserved, per_head[0], per_head[1], per_head[2], per_head[3]);
     SEPPIA_TEST_CHECK(same && caller_used && reserve_used);
 }
 

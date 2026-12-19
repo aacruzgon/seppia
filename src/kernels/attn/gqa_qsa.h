@@ -294,6 +294,7 @@ std::size_t gqa_prefill_sparse_head_scratch_bytes(kv::Format format, int kv_len,
                                                   const GqaShape& shape) noexcept;
 std::size_t gqa_prefill_want_scratch_bytes(const GqaPrefill& args) noexcept;
 void gqa_prefill(const GqaPrefill& args, Stream stream);
+unsigned long long gqa_prefill_take_per_head_passes() noexcept;
 std::size_t gqa_prefill_scratch_capacity() noexcept;
 std::size_t gqa_prefill_reserve_scratch(std::size_t bytes, Stream stream);
 std::size_t gqa_prefill_release_scratch(Stream stream);

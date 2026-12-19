@@ -2785,6 +2785,7 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         lend_guard.rt = this;
         full_scratch = total >= k_lend_min_tokens ? borrow_prefill_vram() : state_->lent;
     }
+    (void)kernels::attn::gqa_prefill_take_per_head_passes();
     state_->unpack_reserve_on =
         state_->lent && total >= prefill_chunk_cap() &&
         prefill_head_bytes(req.start_pos + total) > kernels::attn::k_gqa_prefill_shared_floor_bytes;
@@ -3091,6 +3092,12 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
     if (has_images) {
         cuda::sync_setup(stream_.get());
         encoded_imgs.clear();
+    }
+    if (const unsigned long long per_head = kernels::attn::gqa_prefill_take_per_head_passes(); per_head > 0) {
+        char msg[160];
+        std::snprintf(msg, sizeof(msg),
+                      "qwen4: seal sparse prefill ran one KV head per pass in %llu layer-chunks", per_head);
+        log::info(msg);
     }
     if (kernels::attn::gqa_prefill_release_scratch(stream_.get()) > 0) {
         vram_mark("prefill: seal unpack scratch released");
