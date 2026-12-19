@@ -2018,9 +2018,10 @@ bool seal_sparse_eligible(const GqaPrefill& args) noexcept {
 
 }  // namespace
 
-std::size_t gqa_prefill_sparse_scratch_bytes(kv::Format format, int kv_len, int tokens,
-                                             int top_blocks, int compress_ratio,
-                                             const GqaShape& shape) noexcept {
+namespace {
+
+std::size_t sparse_scratch_bytes(kv::Format format, int kv_len, int tokens, int top_blocks,
+                                 int compress_ratio, const GqaShape& shape, bool all_heads) noexcept {
     if (!kv::is_sealed(format) || kv_len <= k_gqa_prefill_unpack_max_kv || tokens <= 0 ||
         top_blocks <= 0 || compress_ratio <= 0 || shape.kv_heads <= 0 ||
         shape.head_dim != k_gqa_head_dim) {
@@ -2032,7 +2033,22 @@ std::size_t gqa_prefill_sparse_scratch_bytes(kv::Format format, int kv_len, int 
     args.top_blocks = top_blocks;
     args.compress_ratio = compress_ratio;
     args.shape = shape;
-    return std::min(SealSparseLayout::plan(args, kv_len).need_all_h_bytes, k_unpack_sparse_max_bytes);
+    const SealSparseLayout l = SealSparseLayout::plan(args, kv_len);
+    return std::min(all_heads ? l.need_all_h_bytes : l.need_1h_bytes, k_unpack_sparse_max_bytes);
+}
+
+}  // namespace
+
+std::size_t gqa_prefill_sparse_scratch_bytes(kv::Format format, int kv_len, int tokens,
+                                             int top_blocks, int compress_ratio,
+                                             const GqaShape& shape) noexcept {
+    return sparse_scratch_bytes(format, kv_len, tokens, top_blocks, compress_ratio, shape, true);
+}
+
+std::size_t gqa_prefill_sparse_head_scratch_bytes(kv::Format format, int kv_len, int tokens,
+                                                  int top_blocks, int compress_ratio,
+                                                  const GqaShape& shape) noexcept {
+    return sparse_scratch_bytes(format, kv_len, tokens, top_blocks, compress_ratio, shape, false);
 }
 
 std::size_t gqa_prefill_want_scratch_bytes(const GqaPrefill& args) noexcept {
@@ -2146,7 +2162,8 @@ void gqa_prefill(const GqaPrefill& args, Stream stream) {
             if (sp.ptr == nullptr || sp.bytes < want_bytes) {
                 const UnpackScratchView shared =
                     seal_unpack_scratch_ex(k_unpack_default_cap_bytes,
-                                           std::max(want_bytes, k_unpack_sparse_cap_bytes), s, want_bytes);
+                                           std::max(want_bytes, k_unpack_sparse_cap_bytes), s,
+                                           std::min(layout.need_1h_bytes, want_bytes));
                 if (sp.ptr == nullptr || shared.bytes > sp.bytes) sp = shared;
             }
             if (sp.ptr != nullptr) {

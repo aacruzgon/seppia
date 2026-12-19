@@ -641,18 +641,18 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
                    std::size_t{0});
 
     constexpr int k_chunk = 5120;
-    const auto all_heads = [&](int kv) {
-        return attn::gqa_prefill_sparse_scratch_bytes(fmt, kv, k_chunk, k_tb, k_qsa_r, k_shape);
+    const auto one_head = [&](int kv) {
+        return attn::gqa_prefill_sparse_head_scratch_bytes(fmt, kv, k_chunk, k_tb, k_qsa_r, k_shape);
     };
     int lo = attn::k_gqa_prefill_unpack_max_kv + 1, hi = 1 << 20;
     while (lo < hi) {
         const int mid = lo + (hi - lo) / 2;
-        if (all_heads(mid) > attn::k_gqa_prefill_shared_floor_bytes) hi = mid; else lo = mid + 1;
+        if (one_head(mid) > attn::k_gqa_prefill_shared_floor_bytes) hi = mid; else lo = mid + 1;
     }
     const int cross = lo;
-    const bool cross_ok = all_heads(cross - 1) <= attn::k_gqa_prefill_shared_floor_bytes &&
-                          all_heads(cross) > attn::k_gqa_prefill_shared_floor_bytes && cross > 40000 && cross < 50000;
-    std::printf("  %s gqa_sparse_reserve_threshold_%s chunk=%d: all-heads scratch exceeds the %zu-byte shared floor from kv=%d\n",
+    const bool cross_ok = one_head(cross - 1) <= attn::k_gqa_prefill_shared_floor_bytes &&
+                          one_head(cross) > attn::k_gqa_prefill_shared_floor_bytes && cross > 80000 && cross < 95000;
+    std::printf("  %s gqa_sparse_reserve_threshold_%s chunk=%d: one-head scratch exceeds the %zu-byte shared floor from kv=%d\n",
                 cross_ok ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(), k_chunk,
                 attn::k_gqa_prefill_shared_floor_bytes, cross);
     SEPPIA_TEST_CHECK(cross_ok);
@@ -662,6 +662,9 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
     std::vector<uint16_t> outs[k_runs];
     std::size_t shared_after[k_runs] = {0, 0, 0, 0};
     std::size_t reserved = 0;
+    const std::size_t head_want =
+        attn::gqa_prefill_sparse_head_scratch_bytes(fmt, total_ctx, tokens, k_tb, k_qsa_r, k_shape);
+    SEPPIA_TEST_CHECK(head_want > 0 && head_want < want);
     for (int run = 0; run < k_runs; ++run) {
         (void)attn::gqa_prefill_release_scratch(gpu.stream.get());
         DeviceArray<uint16_t> d_out(tokens * k_hq * k_d);
@@ -669,7 +672,7 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
         p.out = d_out.get();
         if (run == 1) { p.scratch = d_ws.get(); p.scratch_bytes = want; }
         if (run == 2) { p.scratch = d_ws.get(); p.scratch_bytes = want / 4; }
-        if (run == 3) reserved = attn::gqa_prefill_reserve_scratch(want, gpu.stream.get());
+        if (run == 3) reserved = attn::gqa_prefill_reserve_scratch(head_want, gpu.stream.get());
         attn::gqa_prefill(p, gpu.stream.get());
         gpu.sync();
         outs[run] = d_out.download();
@@ -677,7 +680,7 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
     }
     const bool same = outs[0] == outs[1] && outs[0] == outs[2] && outs[0] == outs[3];
     const bool caller_used = shared_after[1] == 0 && shared_after[0] > 0 && shared_after[2] > 0;
-    const bool reserve_used = reserved == want && shared_after[3] == want;
+    const bool reserve_used = reserved == head_want && shared_after[3] == head_want;
     std::printf("  %s gqa_sparse_caller_scratch_%s ctx=%d pos0=%d want=%zu: outputs %s, shared scratch %zu/%zu/%zu/%zu "
                 "(reserved %zu)\n",
                 same && caller_used && reserve_used ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(),

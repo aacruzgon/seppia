@@ -1506,10 +1506,10 @@ void Qwen4Runtime::ensure_kv_capacity(int needed_tokens) {
 }
 
 std::size_t Qwen4Runtime::prefill_unpack_bytes(int kv_tokens) const noexcept {
-    return state_->unpack_reserve_on ? prefill_all_heads_bytes(kv_tokens) : 0;
+    return state_->unpack_reserve_on ? prefill_head_bytes(kv_tokens) : 0;
 }
 
-std::size_t Qwen4Runtime::prefill_all_heads_bytes(int kv_tokens) const noexcept {
+std::size_t Qwen4Runtime::prefill_head_bytes(int kv_tokens) const noexcept {
     if (state_->num_full <= 0) return 0;
     const int ratio =
         model_.indexer_compress_ratio > 0 ? model_.indexer_compress_ratio : k_idx_compress;
@@ -1519,7 +1519,7 @@ std::size_t Qwen4Runtime::prefill_all_heads_bytes(int kv_tokens) const noexcept 
         .kv_heads = model_.kv_heads,
         .head_dim = model_.head_dim,
     };
-    return kernels::attn::gqa_prefill_sparse_scratch_bytes(
+    return kernels::attn::gqa_prefill_sparse_head_scratch_bytes(
         state_->kv_fmt, kv_tokens, prefill_chunk_cap(), budget / ratio, ratio, shape);
 }
 
