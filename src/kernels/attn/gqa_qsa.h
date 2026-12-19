@@ -282,6 +282,7 @@ static_assert(std::is_trivially_copyable_v<GqaPrefill>);
 static_assert(!std::is_polymorphic_v<GqaPrefill>);
 
 inline constexpr int k_gqa_prefill_unpack_max_kv = 16384;
+inline constexpr std::size_t k_gqa_prefill_shared_floor_bytes = std::size_t{96} << 20;
 
 std::size_t gqa_prefill_scratch_bytes(kv::Format format, int kv_len,
                                       const GqaShape& shape = {}) noexcept;

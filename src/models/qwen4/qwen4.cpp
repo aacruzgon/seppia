@@ -1506,7 +1506,11 @@ void Qwen4Runtime::ensure_kv_capacity(int needed_tokens) {
 }
 
 std::size_t Qwen4Runtime::prefill_unpack_bytes(int kv_tokens) const noexcept {
-    if (!state_->lent || state_->num_full <= 0) return 0;
+    return state_->unpack_reserve_on ? prefill_all_heads_bytes(kv_tokens) : 0;
+}
+
+std::size_t Qwen4Runtime::prefill_all_heads_bytes(int kv_tokens) const noexcept {
+    if (state_->num_full <= 0) return 0;
     const int ratio =
         model_.indexer_compress_ratio > 0 ? model_.indexer_compress_ratio : k_idx_compress;
     const int budget = model_.indexer_budget > 0 ? model_.indexer_budget : k_idx_budget;
@@ -1914,6 +1918,7 @@ void Qwen4Runtime::return_prefill_vram() {
     if (target > weights_->moe_cache_live_slots) weights_->resize_tables(target, stream_.get());
     state_->prefill_scratch.full_mapped = false;
     state_->lent = false;
+    state_->unpack_reserve_on = false;
     if (!state_->unpack_reserved) return;
     state_->unpack_reserved = false;
     (void)kernels::attn::gqa_prefill_release_scratch(stream_.get());

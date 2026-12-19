@@ -640,6 +640,23 @@ void test_gqa_sparse_caller_scratch(const GpuContext& gpu, kv::Format fmt, int t
                                                           k_shape),
                    std::size_t{0});
 
+    constexpr int k_chunk = 5120;
+    const auto all_heads = [&](int kv) {
+        return attn::gqa_prefill_sparse_scratch_bytes(fmt, kv, k_chunk, k_tb, k_qsa_r, k_shape);
+    };
+    int lo = attn::k_gqa_prefill_unpack_max_kv + 1, hi = 1 << 20;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (all_heads(mid) > attn::k_gqa_prefill_shared_floor_bytes) hi = mid; else lo = mid + 1;
+    }
+    const int cross = lo;
+    const bool cross_ok = all_heads(cross - 1) <= attn::k_gqa_prefill_shared_floor_bytes &&
+                          all_heads(cross) > attn::k_gqa_prefill_shared_floor_bytes && cross > 40000 && cross < 50000;
+    std::printf("  %s gqa_sparse_reserve_threshold_%s chunk=%d: all-heads scratch exceeds the %zu-byte shared floor from kv=%d\n",
+                cross_ok ? "PASS" : "FAIL", std::string(kv::name_of(fmt)).c_str(), k_chunk,
+                attn::k_gqa_prefill_shared_floor_bytes, cross);
+    SEPPIA_TEST_CHECK(cross_ok);
+
     constexpr int k_runs = 4;
     DeviceArray<uint8_t> d_ws(want);
     std::vector<uint16_t> outs[k_runs];

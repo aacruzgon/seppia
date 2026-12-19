@@ -1468,7 +1468,7 @@ void run_gqa_prefill(const GqaPrefill& args, int kv_len, int gate_hs, int gate_r
 constexpr int k_unpack_nw = 4;
 constexpr int k_unpack_nt = k_unpack_nw * 32;
 constexpr std::size_t k_unpack_default_cap_bytes = std::size_t{32} << 20;
-constexpr std::size_t k_unpack_sparse_cap_bytes = std::size_t{96} << 20;
+constexpr std::size_t k_unpack_sparse_cap_bytes = k_gqa_prefill_shared_floor_bytes;
 constexpr std::size_t k_unpack_sparse_max_bytes = std::size_t{512} << 20;
 constexpr std::size_t k_unpack_min_headroom_bytes = std::size_t{64} << 20;
 constexpr std::size_t k_unpack_large_headroom_bytes = std::size_t{256} << 20;

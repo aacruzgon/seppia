@@ -2785,6 +2785,9 @@ PrefillResult Qwen4Runtime::prefill(const PrefillRequest& req, draft::Drafter* d
         lend_guard.rt = this;
         full_scratch = total >= k_lend_min_tokens ? borrow_prefill_vram() : state_->lent;
     }
+    state_->unpack_reserve_on =
+        state_->lent && total >= prefill_chunk_cap() &&
+        prefill_all_heads_bytes(req.start_pos + total) > kernels::attn::k_gqa_prefill_shared_floor_bytes;
     const int chunk_cap =
         full_scratch ? prefill_chunk_cap() : std::min(prefill_chunk_cap(), k_lend_min_tokens - 1);
     const int hidden = model_.hidden;
