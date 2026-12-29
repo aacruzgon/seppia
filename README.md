@@ -198,7 +198,7 @@ later turns' mean wait for the first token was 28.1 s on A, which has no KV park
 
 On the public suite llm-serving-bench v3.3 (80 Spec-Bench and HumanEval prompts, run inside the engine with the
 suite's own prompts and defaults), decode speed was 51.9 tok/s on A and 155.5 tok/s on C, 3.00× (2.96–3.03), 4 rounds.
-In that suite, 34 of the 132 requests that the deployed build ran each round (warm-ups included) had steps that ran
+In that suite, 34 of the 132 requests that the deployed build ran each round (warm-ups included) had steps
 without their CUDA graph (see [GPU](#gpu-trunk-layers-kernels-and-graphs)), for lack of GPU memory: 16 of the 24 turns
 of the suite's agent sessions, and all 6 requests of each of its long-prompt sets at 4K, 8K and 16K. None of the 80 prompts behind the figure above,
 and none of our own requests, did. The site shows every request set of this benchmark, with all four
@@ -372,7 +372,7 @@ The text with drafting is not always identical to the text without it.
   [docs/CLI.md](docs/CLI.md).
 - **Cost of a step without a draft: 0.7** (the default): the cost of a plain decode step, with no draft token, as a
   fraction of a verify step that checks one token; see `SEPPIA_DRAFT_C0_RATIO` in [docs/CLI.md](docs/CLI.md). It sets
-  how readily a step skips drafting. A recheck found no difference between 0.7 and 0.8, so the default is kept as
+  how readily a step skips drafting. A two-round recheck showed no difference between 0.7 and 0.8, so the default is kept as
   harmless, not as a proven gain.
 - **Suffix drafter beside DFlash2.** When the answer repeats text already in the conversation (code edits), a suffix
   index proposes long runs copied from it; DFlash2 drafts the rest. The index is rebuilt after a parked conversation
