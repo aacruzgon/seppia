@@ -26,11 +26,15 @@ helper model, the drafter, guesses the next few tokens, and the full model check
   [Drafting](#drafting-and-speculative-verify)).
 - **Context setting:** `--ctx auto` (391,456 tokens) for prompts up to 388K; `--ctx 1048576` for 512K to 1M, and for a
   second run of 256K.
-- **Prompts:** two kinds, code and prose, at each size. Each prompt hides a word, and the model found the hidden word
-  in all 132 requests. After reading each prompt, the server wrote two answers of 1,024 tokens each.
-- **Rounds:** 3, run on 2026-12-26 and 2026-12-27 on a quiet machine (no other work ran beside the requests).
+- **Prompts:** two kinds, code and prose, at each size, at temperature 0 with thinking off. Each prompt hides a word,
+  and the model found the hidden word in all 132 requests that asked for it. In each round the server read the prompt,
+  then wrote two answers of 1,024 tokens each; a round's decode speed is that of both answers together, timed at the
+  client.
+- **Rounds:** 3, run on 2026-12-26 and 2026-12-27. Each server or suite run started only at a load of 2 or less, and
+  during no request did other programs use more than 0.55 of a core on average.
 - **Each cell:** the mean of the 3 rounds, ± the half-width of its 95% interval (Student's t over the rounds).
-- **Change:** decode speed with drafting against without it. "Unclear" means the change does not meet the gain rule:
+- **Change:** decode speed with drafting against without it. The two sides are paired in each round; the change is the
+  geometric mean over the 3 rounds, with its own 95% interval, which the site shows. "Unclear" means the change does not meet the gain rule:
   every round must change in the same direction, and the 95% interval over the rounds must exclude zero.
 
 ### Decode speed (tok/s) as the context grows
@@ -56,21 +60,23 @@ first token is the wait before the answer starts, with drafting on.
 
 | Prompt size | Prompt tokens, code / prose | Code, no drafter | Code, drafting | Prose, no drafter | Prose, drafting | First token, code / prose (s) |
 |---|---|---:|---:|---:|---:|---:|
-| 16K | 16,404 / 16,390 | 4,554 | 4,446 | 4,702 | 4,594 | 3.7 / 3.6 |
-| 64K | 65,556 / 65,417 | 4,789 | 4,704 | 4,715 | 4,627 | 13.9 / 14.1 |
-| 128K | 131,009 / 131,085 | 4,492 | 4,420 | 4,456 | 4,367 | 29.6 / 30.0 |
-| 192K | 196,619 / 196,623 | 4,320 | 4,240 | 4,247 | 4,169 | 46.4 / 47.2 |
-| 256K | 262,065 / 262,164 | 4,162 | 4,080 | 4,085 | 3,997 | 64.2 / 65.6 |
-| 320K | 327,644 / 327,688 | 4,022 | 3,929 | 3,923 | 3,812 | 83.4 / 86.0 |
-| 388K | 388,001 / 388,014 | 3,892 | 3,782 | 3,843 | 3,750 | 102.6 / 103.5 |
-| 256K, again | 262,065 / 262,164 | 4,175 | 4,088 | 4,041 | 3,997 | 64.1 / 65.6 |
-| 512K | 524,299 / 524,259 | 3,676 | 3,630 | 3,535 | 3,521 | 144.4 / 148.9 |
-| 768K | 786,370 / 786,305 | 3,242 | 3,230 | 3,132 | 3,128 | 243.5 / 251.4 |
-| 1M | 1,043,903 / 1,044,010 | 2,958 | 2,956 | 2,905 | 2,899 | 353.2 / 360.1 |
+| 16K | 16,404 / 16,390 | 4,554 | 4,446 | 4,702 | 4,594 | 3.69 / 3.57 |
+| 64K | 65,556 / 65,417 | 4,789 | 4,704 | 4,715 | 4,627 | 13.94 / 14.14 |
+| 128K | 131,009 / 131,085 | 4,492 | 4,420 | 4,456 | 4,367 | 29.64 / 30.02 |
+| 192K | 196,619 / 196,623 | 4,320 | 4,240 | 4,247 | 4,169 | 46.37 / 47.17 |
+| 256K | 262,065 / 262,164 | 4,162 | 4,080 | 4,085 | 3,997 | 64.24 / 65.60 |
+| 320K | 327,644 / 327,688 | 4,022 | 3,929 | 3,923 | 3,812 | 83.40 / 85.96 |
+| 388K | 388,001 / 388,014 | 3,892 | 3,782 | 3,843 | 3,750 | 102.58 / 103.48 |
+| 256K, again | 262,065 / 262,164 | 4,175 | 4,088 | 4,041 | 3,997 | 64.11 / 65.59 |
+| 512K | 524,299 / 524,259 | 3,676 | 3,630 | 3,535 | 3,521 | 144.45 / 148.88 |
+| 768K | 786,370 / 786,305 | 3,242 | 3,230 | 3,132 | 3,128 | 243.48 / 251.37 |
+| 1M | 1,043,903 / 1,044,010 | 2,958 | 2,956 | 2,905 | 2,899 | 353.19 / 360.15 |
 
-The same benchmark ran five tasks of RULER (a long-context test with 13 tasks), 3 samples each, at 16K, 64K, 128K, 256K,
-512K and 1M. Every task scored 100% at every size except one task at 512K, which scored 93.3%. At 512K the five tasks
-together scored 98.7%.
+The same benchmark also ran five of the 13 tasks of RULER, a long-context test, with 3 samples per task at 16K, 64K,
+128K, 256K, 512K and 1M. These ran in one round only, with drafting, at temperature 0 with thinking off, with answers of
+at most 256 tokens, on a server with a context of 1,048,576 tokens. Every task scored 100 at every size except one task
+at 512K, which scored 93; at 512K the five tasks together scored 98.7. This is not a RULER score: published results use
+all 13 tasks and many more samples.
 
 For comparison, Seppia v0.7.0, the release this fork starts from, could not read a 256K prompt on this card. Depending
 on its settings, it ran out of GPU memory or refused the prompt as longer than its context (see
@@ -91,8 +97,7 @@ system settings. [How it gets there](#how-it-gets-there-the-techniques) lists ea
 ## The machine: one desktop PC
 
 Each figure says what kind of number it is: **rated** (the part's specification), **configured** (what the BIOS,
-driver or OS set), **measured** (our benchmark on this PC), **derived** (worked out from other figures), **expected**
-(assumed by the reports, not read from the hardware) or **planned** (not done yet). A blank kind is a fact about the
+driver or OS set), **measured** (our benchmark on this PC), **derived** (worked out from other figures). A blank kind is a fact about the
 part itself.
 
 | Part | Item | Value | Kind |
@@ -116,10 +121,8 @@ part itself.
 | CPU | Clock under the model's load | 4.49–4.53 GHz (mean of the per-sample highest clock among cores 1–7); Tctl mean 68.7–72.8 °C (max 76.8) | measured |
 | RAM | Modules | 64 GB: 2 × 32 GB Lexar LD4AU032G-3200ST (dual rank), one per channel, dual channel | |
 | RAM | Speed and timings | DDR4-3200, JEDEC CL22-22-22-52 at 1.2 V, no XMP | configured |
-| RAM | Infinity Fabric | FCLK 1600 MHz, 1:1 with the memory clock | expected |
 | RAM | Bandwidth, specification | 51.2 GB/s (2 channels × 8 B × 3200 MT/s) | rated |
 | RAM | Bandwidth and latency, achieved | 40.5 GB/s read (5 threads; 12.2 with 1); 28.6 GB/s triad (1 thread); about 83–86 ns at 256 MiB to 1 GiB | measured |
-| RAM | Timing change scheduled for 2026-12-21 | CL18-20-20-40, tRFC 640, 1.35 V, FCLK 1600 | planned, not yet made |
 | Board and OS | Motherboard | ASRock B550AM Gaming, BIOS P10.43A (2025-10-03) | configured |
 | Board and OS | Operating system | Debian 13, Linux 6.12.121 | configured |
 
@@ -131,9 +134,8 @@ Notes on these figures:
   that time. It is below the standalone 26 GB/s because the CPU experts read the same RAM at the same time.
 - The maximum of 4851 MHz is amd-pstate's highest-performance value from the CPPC firmware, above AMD's rated 4.7 GHz
   boost, and the CPU does not sustain it.
-- Of the 64 GB of RAM, 62 GB are visible to the operating system.
 
-## Results: decode speed is 2.5 to 3.4 times that of v0.7.0 on the same requests
+## Results: on our own code, prose and agent requests, decode speed is 2.50 to 3.36 times that of v0.7.0
 
 ### Before and after: v0.7.0 as first run here, against the deployed build
 
@@ -182,9 +184,9 @@ question on the same text):
 
 | Request | Speed | A: v0.7.0 | C: deployed | C ÷ A (95% interval) |
 |---|---|---:|---:|---:|
-| Read 124,660 tokens | prefill | 860.1 tok/s | 4,382.6 tok/s | 5.10× (5.09–5.10) |
+| Read 124,660 tokens | prefill | 860.1 tok/s | 4,383 tok/s | 5.10× (5.09–5.10) |
 | Follow-up answer after the 128K read (320–350 tokens out) | decode | 50.9 tok/s | 126.1 tok/s | 2.48× (2.15–2.86) |
-| Read 249,868 tokens | prefill | failed: out of GPU memory | 4,124.3 tok/s | — |
+| Read 249,868 tokens | prefill | failed: out of GPU memory | 4,124 tok/s | — |
 | Follow-up answer after the 256K read (312–350 tokens out) | decode | — | 118.5 tok/s | — |
 
 At 256K, setup B also ran out of GPU memory and setup P refused the prompt (HTTP 400) as longer than its context.
@@ -192,11 +194,11 @@ At 256K, setup B also ran out of GPU memory and setup P refused the prompt (HTTP
 One agent session of 8 turns, each followed by a side request that asks for a title (16 requests, 219–29,113 tokens
 in, 6–120 out): the whole session took 241.3 s on A and 21.8 s on C, so C finished it 11.07 times as fast (95% interval
 10.52–11.64), 4 rounds. The
-later turns' mean wait for the first token was 28.05 s on A, which has no KV parking, and 0.81 s on C.
+later turns' mean wait for the first token was 28.1 s on A, which has no KV parking, and 0.81 s on C.
 
 On the public suite llm-serving-bench v3.3 (80 Spec-Bench and HumanEval prompts, run inside the engine with the
 suite's own prompts and defaults), decode speed was 51.9 tok/s on A and 155.5 tok/s on C, 3.00× (2.96–3.03), 4 rounds.
-In that suite, 34 of the 132 requests that the deployed build ran each round ran some steps without their CUDA
+In that suite, 34 of the 132 requests that the deployed build ran each round (warm-ups included) ran some steps without their CUDA
 graph (see [GPU](#gpu-trunk-layers-kernels-and-graphs)), for lack of GPU memory: 16 of the 24 turns of its agent
 sessions, and all 6 requests of each of its 4K, 8K and 16K long windows. None of the 80 prompts behind the figure above,
 and none of our own requests, did. The site shows every request set of this benchmark, with all four
@@ -223,7 +225,10 @@ Two more suites ran separately, on the same build and model file with `--quant k
 
 - **BFCL multi-turn:** 282 of 800 (35.3%, 95% interval 32.0–38.6), temperature 0, thinking off.
 - **GPQA with thinking, 4 samples per question:** 697 of 792 answers (88.0%, 95% interval 83.9–92.1) over the 198
-  questions, temperature 1, top-p 0.95, top-k 20, reasoning effort high.
+  questions, temperature 1, top-p 0.95, top-k 20, reasoning effort high. This interval is worked out over the 198
+  questions with the normal approximation, because the 4 answers to one question are not independent. The 88.0% is not
+  comparable with the 70.7% above, which ran at temperature 0 without thinking. Of the 792 answers, 8 reached the token
+  limit and count as wrong.
 
 The other model files tried are compared with S5 under [Quantization](#quantization-a-5-bit-trunk). The published file
 (STOCK) was not evaluated, so these figures do not compare accuracy before and after.
@@ -232,7 +237,8 @@ The other model files tried are compared with S5 under [Quantization](#quantizat
 
 The deployed build is the result of many small changes. Each is listed with what it does, why it helps on this PC, and
 its measured effect where the data has one. "Deployed" means the change is in build c5307b8 and is on in the deployed
-settings. "Tried and dropped" lists what was measured or analyzed and not kept.
+settings. Only the techniques in the deployed build are listed. Experiments that fell short are published as
+`exp/<name>` branches.
 
 Two things to keep in mind:
 
@@ -269,13 +275,6 @@ Deployed:
 
 The last three were measured end to end only together, as part of build combo1.
 
-Tried and dropped: plain decode (decode without drafting) as two CUDA graphs (no gain in two tries); rewrites of the
-small hyper-connection kernels (slower in the kernel microbenchmark); fusing small kernels (the gaps inside the CUDA graph are already tiny);
-more thread blocks per SM for the hyper-connection kernels; running the router while the CPU works; moving the output
-head to host RAM (prefill and verify read the whole head). A GPU roofline study rated every decode kernel against the
-card's memory bandwidth. One more fix that it pointed to (the three-way fork at each MoE layer) is planned and not yet
-built.
-
 ### CPU expert path
 
 Deployed:
@@ -289,16 +288,8 @@ Deployed:
   cores 1–5 and 1–7; the launcher uses 1–7.
 - **Fixes to the GPU-to-CPU handoff:** aligned stores for the mailbox, and a polling and timeout scheme that ended the
   multi-second stalls on the first DFlash2 request. The path could not run without them.
-- **CPU dot kernels that work on 4 rows at a time** and share the activation loads. Faster in the microbenchmark; their
-  end-to-end effect was never separated from the rest of their build.
-
-Tried and dropped: workers that sleep on the GPU's doorbell write instead of spinning (no speed difference);
-non-temporal stores for the CPU's output rows (no gain); copying an expert right after the CPU read it, hoping to copy
-from L3 (no faster); pre-reading the next layer's expert into L3 (the predictor loads too few of the experts that are then needed);
-confining the server's other threads to cores 0 and 8 (within noise); a GPU fallback when the CPU misses its deadline
-(too costly per layer; a timeout now fails the request instead). A study of Zen 3 memory found that software prefetch,
-non-temporal loads and L3 reuse do not speed the CPU experts: the CPU experts are limited by DRAM, so the only ways
-left to speed them up are to read fewer bytes or to do the work at another time.
+- **CPU dot kernels that work on 4 rows at a time** and share the activation loads. Their end-to-end effect was never
+  separated from the rest of their build.
 
 ### PCIe copies and the VRAM expert cache
 
@@ -317,20 +308,14 @@ Deployed:
   use count instead of the least recently used one. Both measurements below are decode speed on the single code prompt
   (78–80 tokens in, 512 out), model file S5; their context setting is not recorded.
   - Plain decode, build dd1718b, CPU experts on cores 1–5 with 2 copies per layer, 3 rounds, each value the mean of 6
-    code requests: 95.8 → 99.4 tok/s (+3.8%).
+    code requests: 95.82 → 99.44 tok/s (+3.8%).
   - With DFlash2 and suffix drafting, together with slot lending (below), build 052cc39, cores 1–7 with 3 copies per
     layer, 2 rounds (small sample), each value the mean of 4 code requests: 119.7 → 140.4 tok/s (+17%).
+
+  A leftover process used about 7% of one CPU core during these runs, so their absolute speed is slightly low. It ran
+  alongside both sides equally, so it cancels out of the change.
 - **Use counts that decay once per token** instead of once per call. No measurable effect on the gate sets; it stays
   because it does no harm.
-
-Tried and dropped: copies by the GPU's copy engine (not possible inside the decode graph without large costs);
-prefetch copies during the layer's own expert work (they compete with the CPU for DRAM); better next-layer predictors
-(their guesses arrived too late or cost as much as they saved); predicting a verify round's experts from the draft;
-pinning the experts a profiling run used most; sixteen other eviction policies replayed on real traces (none beats the
-decayed LFU by more than a fraction of a percent); residency weighted by draft acceptance. Tried, not deployed: admitting
-a missed expert only if it is used more than the one it would evict (a small gain without drafting, no clear effect
-with DFlash2). A predictor that folds in the next layer's gate is set aside for now, and another attempt at expert
-prediction is planned.
 
 ### VRAM and KV memory
 
@@ -355,7 +340,7 @@ Deployed:
   against 42 without it (2 runs per build, 6 requests each).
 - **Drafter codebooks in host RAM and an int4 drafter**, which free VRAM for expert-cache slots. Adopted together.
 - **Prompt-reading scratch freed after each prompt.** A scratch buffer was never freed, and the verify graph later
-  failed to build 1 to 3 times per server start; after the fix, none failed.
+  failed to build 1 to 3 times per server start; after the fix, in one run, none failed.
 
 ### Quantization: a 5-bit trunk
 
@@ -364,22 +349,18 @@ and stores the trunk at 5 bits (Q5_K, with Unsloth's importance matrix, which we
 matters to the output when quantizing) instead of 8 bits (Q8_0). Every token reads the
 trunk, so fewer bits mean fewer bytes per token and more room in VRAM for the expert cache.
 
-On v0.7.0 without a drafter, the S5 file (setup P) against the published file (setup A) gave 1.30× on code, 1.35× on
-prose and 1.31× on agent turns (decode, 4 rounds). P also had KV parking and a different automatic context (see the
-setup table).
+On v0.7.0 without a drafter, the S5 file (setup P) is 1.29 to 1.35 times as fast as the published file (setup A) on
+our own requests (P ÷ A, 4 rounds; the range covers decode speed on code, prose and agent turns and the end-to-end speed
+of code edits). P also had KV parking and a different automatic context (see the setup table).
 
 Other files were evaluated on the same six suites, all 3,281 questions together, against S5's 79.3%. None is deployed.
 The p value is from the exact McNemar test, which compares two files on the questions that only one of them got right:
 
 | File | What changes against S5 | Accuracy | Note |
 |---|---|---:|---|
-| S4 (`UD-Q4_K_XL-trunk4`) | 4-bit trunk (Q4_K) | 80.2% | No pooled difference (p = 0.17). |
-| SB4 (`UD-Q4_K_XL-trunk-Q4_K-bf16`) | 4-bit trunk quantized from the BF16 weights | 80.6% | p = 0.04; with three files compared with S5, not enough to rule out chance. |
-| SH (`UD-Q4_K_XL-trunk5-hyb24`) | experts of layers 24–39 from `UD-Q3_K_XL` | 80.8% | p = 0.006, holds with three files compared; its multi-turn eval is not finished. |
-
-Also tried and dropped: the engine flag `--quant dense=int4`, which applies only to float checkpoints (the runs used
-the 8-bit trunk, and the result was withdrawn); and a Q5_K trunk requantized from Q8_0 with another importance matrix
-(higher perplexity: it predicts a sample of prose less well).
+| S4 (`UD-Q4_K_XL-trunk4`) | 4-bit trunk (Q4_K) | 80.2% | No pooled difference (p = 0.1687). |
+| SB4 (`UD-Q4_K_XL-trunk-Q4_K-bf16`) | 4-bit trunk quantized from the BF16 weights | 80.6% | p = 0.0402; with three files compared with S5, not enough to rule out chance. |
+| SH (`UD-Q4_K_XL-trunk5-hyb24`) | experts of layers 24–39 from `UD-Q3_K_XL` | 80.8% | p = 0.0061, holds with three files compared. |
 
 ### Drafting and speculative verify
 
@@ -409,10 +390,8 @@ Deployed:
 - **Verify-path fixes**: an expert computed on the CPU could hide the result of another expert in a verify window, and
   a crash hit models with tiled down weights. Both are fixed.
 
-Tried and dropped: MTP, the model's own multi-token-prediction head, as the drafter (a small gain on code only);
-retraining the drafter for the quantized model (the drafter's accepted tokens per check were close to the model
-card's, and the small gap is partly due to the prompts and sample size). The long-context table above shows where
-the gain from drafting is no longer clear: for prose at 388K and from 512K on, for code from 768K on.
+The long-context table above shows where the gain from drafting is no longer clear: for prose at 388K and from 512K on,
+for code from 768K on.
 
 ### Prefill: reading the prompt
 
@@ -429,27 +408,18 @@ Deployed:
   back to a slow path, because its scratch was sized from whatever VRAM was free. The deployed build sets aside a
   small scratch for long prompts and gives it back afterwards.
 
-Tried and dropped: bigger prefill chunks bought with fewer cached layers (faster reading, but decode fell); a fused down
-projection and weighted sum (no gain in one round). Set aside for now: sparse attention without scratch on agent turns
-and short verifies, and a CPU share for small prompts.
-
 ### Hardware and system settings
 
 This group is about the PC itself: what was set, what was measured, and what is left as it came.
 
 - **Left as stock:** the GPU's power limit (270 W, the default) and its clocks, the RAM at JEDEC DDR4-3200 CL22 without
-  XMP, the Infinity Fabric at the board's automatic setting (assumed, not read from the hardware), and the CPU's
-  frequency control (amd-pstate-epp, governor powersave, EPP performance, boost on).
-- **CPU clock (tried; not worth it).** A clock test on 2026-12-18, on build combo1 with the deployed settings, capped
-  the cores at 3.8 GHz (the rated base clock). It cost 0.1% to 0.4% of the speed and ran about 20 °C cooler. The CPU
-  experts wait on memory, not on the core clock, so overclocking the cores is not worth it.
-- **GPU memory clock lock (tried; dropped).** The driver accepted the lock, but the memory clock stayed at the P2
-  value, and decode was slightly lower while locked.
-- **Tighter RAM timings (planned).** The CPU experts and the PCIe copies share the same DRAM bandwidth, so faster
-  memory could help both. A change to CL18-20-20-40 at 1.35 V was scheduled for 2026-12-21, with a decode test before
-  and after; the records have neither the change nor a measurement yet.
-- **A quiet machine for benchmarks.** The PC also runs CI jobs, which slow decode while they run. Benchmarks ran with
-  CI paused, and runs that overlapped other work are found from the load averages and left out.
+  XMP, and the CPU's frequency control (amd-pstate-epp, governor powersave, EPP performance, boost on).
+- **Set for the model:** the CPU expert pool on cores 1–7, the PCIe copies of up to 3 missed experts per layer, and
+  6 GB of RAM for KV parking (see the groups above).
+- **Measured:** the bandwidth of VRAM, PCIe and RAM, and the clocks of the GPU and the CPU under the model's load (see
+  [The machine](#the-machine-one-desktop-pc)).
+- **A quiet machine for benchmarks.** The site judges every run from the load averages recorded with it, and leaves out
+  the runs during which other work kept the machine busy.
 
 ## Running it
 
@@ -481,7 +451,7 @@ file with `--api-key-file`, so it stays out of the process list and shell histor
 ```bash
 SEPPIA_SUFFIX_WIDE_BY_COUNT=1 ./build/sm86/seppia serve \
   "$MODELS/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL-trunk5/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf" \
-  --host 127.0.0.1 --port 8080 --api-key-file "$KEYFILE" \
+  --host 127.0.0.1 --port 8080 --api-key-file "$KEYFILE" --model-id qwen4 --cors-origin off \
   --ctx auto --cpu-experts 1-7 --cpu-expert-fills 3 --kv-host-budget 6gb --min-park-tokens 2048 --quant kv=seal2 \
   --drafter dflash2 --drafter-path "$MODELS/Qwen4-35B-A3B-DFlash2"
 ```
@@ -489,6 +459,7 @@ SEPPIA_SUFFIX_WIDE_BY_COUNT=1 ./build/sm86/seppia serve \
 | Setting | What it does |
 |---|---|
 | `SEPPIA_SUFFIX_WIDE_BY_COUNT=1` | Wide suffix verifies sized by match length. It is this build's default; the launcher sets it anyway. |
+| `--model-id qwen4 --cors-origin off` | The model name the API reports, and no cross-origin requests from web pages. |
 | `--ctx auto` | Fits the context to free VRAM: 391,456 tokens with DFlash2 on this card. Pass a number, such as `--ctx 1048576`, for longer prompts. |
 | `--cpu-experts 1-7` | Computes missed experts on CPU cores 1–7. Choose cores that suit your CPU. |
 | `--cpu-expert-fills 3` | Copies up to 3 missed experts per layer to VRAM; at least one stays on the CPU. |
@@ -506,10 +477,10 @@ The server answers OpenAI clients at `/v1/chat/completions` and `/v1/responses`,
   shows every figure in this README with its request set, rounds, intervals and the runs it rests on, the
   experiments behind each technique, and a glossary.
 - **In this repository:** [benchmark/cpu_experts/](benchmark/cpu_experts/) holds the reports and tools of the CPU expert
-  work (simulators, microbenchmarks and run scripts). `seppia bench` runs the public suite llm-serving-bench v3.3 inside
+  work (simulators, small benchmarks and run scripts). `seppia bench` runs the public suite llm-serving-bench v3.3 inside
   the engine (see [docs/CLI.md](docs/CLI.md)). The client scripts behind the request sets above are not in this
   repository.
-- **Experiment branches** are published as `exp/<name>`, including the ones that fell short.
+- **Experiment branches** are published as `exp/<name>`.
 
 ## Other engines: matched runs pending
 
