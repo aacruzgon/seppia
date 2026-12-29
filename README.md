@@ -372,7 +372,7 @@ The text with drafting is not always identical to the text without it.
   [docs/CLI.md](docs/CLI.md).
 - **Cost of a step without a draft: 0.7** (the default): the cost of a plain decode step, with no draft token, as a
   fraction of a verify step that checks one token; see `SEPPIA_DRAFT_C0_RATIO` in [docs/CLI.md](docs/CLI.md). It sets
-  how readily a step skips drafting. A two-round recheck showed no difference between 0.7 and 0.8, so the default is kept as
+  how readily a step skips drafting. A two-round recheck (small sample) showed no difference between 0.7 and 0.8, so the default is kept as
   harmless, not as a proven gain.
 - **Suffix drafter beside DFlash2.** When the answer repeats text already in the conversation (code edits), a suffix
   index proposes long runs copied from it; DFlash2 drafts the rest. The index is rebuilt after a parked conversation
