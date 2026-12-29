@@ -198,7 +198,7 @@ later turns' mean wait for the first token was 28.1 s on A, which has no KV park
 
 On the public suite llm-serving-bench v3.3 (80 Spec-Bench and HumanEval prompts, run inside the engine with the
 suite's own prompts and defaults), decode speed was 51.9 tok/s on A and 155.5 tok/s on C, 3.00× (2.96–3.03), 4 rounds.
-In that suite, 34 of the 132 requests that the deployed build sent each round (warm-ups included) had steps that ran
+In that suite, 34 of the 132 requests that the deployed build ran each round (warm-ups included) had steps that ran
 without their CUDA graph (see [GPU](#gpu-trunk-layers-kernels-and-graphs)), for lack of GPU memory: 16 of the 24 turns
 of the suite's agent sessions, and all 6 requests of each of its long-prompt sets at 4K, 8K and 16K. None of the 80 prompts behind the figure above,
 and none of our own requests, did. The site shows every request set of this benchmark, with all four
@@ -350,7 +350,7 @@ The p value is from the exact McNemar test, which compares two files on the ques
 
 | File | What changes against S5 | Accuracy | Note |
 |---|---|---:|---|
-| S4 (`UD-Q4_K_XL-trunk4`) | 4-bit trunk (Q4_K) | 80.2% | No difference over the six suites together (p = 0.1687). |
+| S4 (`UD-Q4_K_XL-trunk4`) | 4-bit trunk (Q4_K) | 80.2% | No difference shown over the six suites together (p = 0.1687). |
 | SB4 (`UD-Q4_K_XL-trunk-Q4_K-bf16`) | 4-bit trunk quantized from the BF16 weights | 80.6% | p = 0.0402; with three files compared with S5, not enough to rule out chance. |
 | SH (`UD-Q4_K_XL-trunk5-hyb24`) | experts of layers 24–39 from `UD-Q3_K_XL` | 80.8% | p = 0.0061; this still holds after allowing for the three files compared. |
 
@@ -362,16 +362,18 @@ The text with drafting is not always identical to the text without it.
 
 - **DFlash2 on the CPU expert path.** On v0.7.0, DFlash2 was slower than plain decode (setup B against P in the
   before-and-after benchmark, decode: 63.1 against 67.5 tok/s on code, 39.9 against 72.7 on prose, 41.3 against 68.3 on
-  agent turns), because each verify pass needs more experts and they came over PCIe. With experts on the CPU it became
+  agent turns), because each verify step needs more experts and they came over PCIe. With experts on the CPU it became
   the fastest mode for code right away; prose and agent turns passed plain decode only after the draft policy and the
   suffix slow start below.
 - **Draft policy: a short adaptive chain, step cost 0.3.** Each extra drafted token costs CPU work, so the drafter
   proposes a short chain instead of a tree, and stops when the next token is not worth its cost. The step cost (0.3)
-  is the cost of each extra verified draft token as a fraction of a one-token verify round. It is the default with
-  `--cpu-experts` (0.095 otherwise), as the fork's [docs/CLI.md](docs/CLI.md) gives it under `SEPPIA_DRAFT_STEP_COST`.
-- **Cost of a step without a draft: 0.7** (the default): the cost of a round with no draft token (a plain decode step)
-  as a fraction of a one-token verify round, as [docs/CLI.md](docs/CLI.md) gives it under `SEPPIA_DRAFT_C0_RATIO`. It sets how readily a step skips drafting. A recheck found no difference between 0.7 and 0.8,
-  so the default is kept as harmless, not as a proven gain.
+  is the cost of each extra draft token that is checked, as a fraction of a verify step that checks one token. It is
+  the default with `--cpu-experts` (0.095 otherwise); see `SEPPIA_DRAFT_STEP_COST` in the fork's
+  [docs/CLI.md](docs/CLI.md).
+- **Cost of a step without a draft: 0.7** (the default): the cost of a plain decode step, with no draft token, as a
+  fraction of a verify step that checks one token; see `SEPPIA_DRAFT_C0_RATIO` in [docs/CLI.md](docs/CLI.md). It sets
+  how readily a step skips drafting. A recheck found no difference between 0.7 and 0.8, so the default is kept as
+  harmless, not as a proven gain.
 - **Suffix drafter beside DFlash2.** When the answer repeats text already in the conversation (code edits), a suffix
   index proposes long runs copied from it; DFlash2 drafts the rest. The index is rebuilt after a parked conversation
   returns.
@@ -410,7 +412,7 @@ This group is about the PC itself: what was set, what was measured, and what is 
   [The machine](#the-machine-one-desktop-pc)).
 - **A quiet machine for benchmarks.** The site judges each run from the load averages recorded with it, leaves out the
   runs during which other work kept the machine busy, and says where a run's load cannot be judged. No speed figure in
-  this README rests on such a run.
+  this README rests on a run whose load cannot be judged.
 
 ## Running it
 
