@@ -476,8 +476,8 @@ The server answers OpenAI clients at `/v1/chat/completions` and `/v1/responses`,
 ## Other engines: matched runs pending
 
 Matched runs of unmodified Strata and llama.cpp releases on this PC, in which each engine runs under the same
-conditions as Seppia (listed on the Engines compared page of the
-[results site](https://aacruzgon.github.io/qwen4-rtx3070-bench/)), are pending. This README has no figures for them.
+conditions as Seppia (listed on the site's
+[Engines compared](https://aacruzgon.github.io/qwen4-rtx3070-bench/#/engines) page), are pending. This README has no figures for them.
 
 ## License and credits
 
