@@ -3,7 +3,8 @@
 This repository is an unofficial fork of [Seppia](https://github.com/sfumato-ai/seppia), the C++20 and CUDA inference
 engine by sfumato-ai. It is changed to run one model, Qwen4-35B-A3B, on one desktop PC with an 8 GB graphics card.
 It is not affiliated with or endorsed by sfumato-ai, and it is not an official Seppia release. The upstream README is
-kept unchanged in [docs/UPSTREAM-README.md](docs/UPSTREAM-README.md).
+kept in [docs/UPSTREAM-README.md](docs/UPSTREAM-README.md), with only its relative links adjusted for the new
+location.
 
 All figures below come from the results site,
 [aacruzgon.github.io/qwen4-rtx3070-bench](https://aacruzgon.github.io/qwen4-rtx3070-bench/), which works each one out

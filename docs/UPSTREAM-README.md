@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/seppia-banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/seppia-banner-light.png">
-    <img alt="sfumato seppia: bare-metal C++20 and CUDA LLM inference engine" src="docs/assets/seppia-banner-dark.png" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/seppia-banner-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/seppia-banner-light.png">
+    <img alt="sfumato seppia: bare-metal C++20 and CUDA LLM inference engine" src="assets/seppia-banner-dark.png" width="100%">
   </picture>
 </p>
 
@@ -11,7 +11,7 @@ Bare-metal C++20 and CUDA LLM inference for Qwen4-35B-A3B and Inkling-2-Mini —
 </h3>
 
 <p align="center">
-| <a href="#about"><b>Why seppia</b></a> | <a href="#quickstart"><b>Quickstart</b></a> | <a href="#memory-and-kv-precision"><b>Memory &amp; KV Precision</b></a> | <a href="#benchmarks"><b>Benchmarks</b></a> | <a href="#serving-features"><b>Serving</b></a> | <a href="#build"><b>Build</b></a> | <a href="docs/CLI.md"><b>CLI Reference</b></a> | <a href="#references--credits"><b>References</b></a> | <a href="#license"><b>Enterprise &amp; License</b></a> |
+| <a href="#about"><b>Why seppia</b></a> | <a href="#quickstart"><b>Quickstart</b></a> | <a href="#memory-and-kv-precision"><b>Memory &amp; KV Precision</b></a> | <a href="#benchmarks"><b>Benchmarks</b></a> | <a href="#serving-features"><b>Serving</b></a> | <a href="#build"><b>Build</b></a> | <a href="CLI.md"><b>CLI Reference</b></a> | <a href="#references--credits"><b>References</b></a> | <a href="#license"><b>Enterprise &amp; License</b></a> |
 </p>
 
 ---
@@ -24,7 +24,7 @@ Bare-metal C++20 and CUDA LLM inference for Qwen4-35B-A3B and Inkling-2-Mini —
 </p>
 
 <p align="center">
-  <img alt="Anthropic account ban email" src="docs/assets/anthropic-ban.jpeg" width="320">
+  <img alt="Anthropic account ban email" src="assets/anthropic-ban.jpeg" width="320">
 </p>
 
 ## About
@@ -37,14 +37,14 @@ Prebuilt Linux and Windows releases target RTX 3090 `sm_86`, RTX 4090 `sm_89`, a
 
 > [!IMPORTANT]
 > **Commercial & Enterprise Licensing (`BUSL-1.1`):** Free for personal, academic, evaluation, and commercial use under **$1M** in revenue/funding. Running `seppia` in production at **>= $1M**, offering a **hosted inference API**, or need **custom MoE / quantization kernels**?
-> **[Book a 15-min licensing call](https://calendly.com/lorenzo-padoan-scrapegraphai/sfumato-ai-license)** · **[enterprise@scrapegraphai.com](mailto:enterprise@scrapegraphai.com)** · [Enterprise Licensing](ENTERPRISE.md) · [BUSL-1.1](LICENSE)
+> **[Book a 15-min licensing call](https://calendly.com/lorenzo-padoan-scrapegraphai/sfumato-ai-license)** · **[enterprise@scrapegraphai.com](mailto:enterprise@scrapegraphai.com)** · [Enterprise Licensing](../ENTERPRISE.md) · [BUSL-1.1](../LICENSE)
 
 <p align="center">
-  <img alt="seppia streaming Qwen4-35B-A3B UD-IQ4_XS with DFlash2 and live telemetry HUD at 804.2 tok/s in 1x real-time on one 24 GiB RTX 4090" src="docs/assets/seppia-demo-qwen4-1m-804tps-41ms.gif" width="100%">
+  <img alt="seppia streaming Qwen4-35B-A3B UD-IQ4_XS with DFlash2 and live telemetry HUD at 804.2 tok/s in 1x real-time on one 24 GiB RTX 4090" src="assets/seppia-demo-qwen4-1m-804tps-41ms.gif" width="100%">
 </p>
 
 <p align="center">
-  <sub>1x real-time capture on one 24 GiB RTX 4090: Qwen4-35B-A3B UD-IQ4_XS + DFlash2 + W4A8 Vision in 20.6 GiB VRAM — 8,115 tokens in 10.13 s at 804.2 tok/s live chat, 41 ms TTFT. <a href="docs/assets/seppia-demo-qwen4-1m-804tps-41ms.mp4">Full MP4</a>.</sub>
+  <sub>1x real-time capture on one 24 GiB RTX 4090: Qwen4-35B-A3B UD-IQ4_XS + DFlash2 + W4A8 Vision in 20.6 GiB VRAM — 8,115 tokens in 10.13 s at 804.2 tok/s live chat, 41 ms TTFT. <a href="assets/seppia-demo-qwen4-1m-804tps-41ms.mp4">Full MP4</a>.</sub>
 </p>
 
 ---
@@ -146,7 +146,7 @@ Qwen4-35B-A3B stores a 20.5B-parameter per-layer n-gram embedding table (11 GB i
 
 ### KV Cache Formats
 
-Choose KV precision per workload with `--quant kv=<fmt>` — from lossless `bf16` and hardware `fp8` to [TurboQuant](https://arxiv.org/abs/2504.19874) and trellis-coded [SealKV](https://arxiv.org/abs/2612.02036) in zero-spill CUDA kernels. Elastic CUDA VMM `--kv-grow` is on by default, mapping only active context slabs physically at boot. Full scaling curves and Qwen4 / Inkling-2-Mini footprints live in [docs/sealkv.md](docs/sealkv.md).
+Choose KV precision per workload with `--quant kv=<fmt>` — from lossless `bf16` and hardware `fp8` to [TurboQuant](https://arxiv.org/abs/2504.19874) and trellis-coded [SealKV](https://arxiv.org/abs/2612.02036) in zero-spill CUDA kernels. Elastic CUDA VMM `--kv-grow` is on by default, mapping only active context slabs physically at boot. Full scaling curves and Qwen4 / Inkling-2-Mini footprints live in [docs/sealkv.md](sealkv.md).
 
 | Format | Bits / Val | KV VRAM @ 1M | 4K Mean KL ↓ | Top-1 Match ↑ | Spec Violations |
 |---|---:|---:|---:|---:|---:|
@@ -237,10 +237,10 @@ Measured in **`v0.7.0` (`9ab6bfe`)** with `kv=int8` and `--embed-host` (`350 W` 
 #### 12 GiB and 16 GiB Low-VRAM Support
 
 <p align="center">
-  <img src="docs/assets/fig_vram_lru_scaling.png" alt="seppia GPU Per-Expert LRU Cache scaling across 12 GiB, 16 GiB, and 24 GiB VRAM" width="100%">
+  <img src="assets/fig_vram_lru_scaling.png" alt="seppia GPU Per-Expert LRU Cache scaling across 12 GiB, 16 GiB, and 24 GiB VRAM" width="100%">
 </p>
 
-`seppia` runs `Qwen4-35B-A3B UD-IQ4_XS` with 128K context on 12 GiB and 16 GiB GPUs using an on-device per-expert GPU LRU slot cache ([`src/kernels/moe/cache.cu`](src/kernels/moe/cache.cu)) inside the captured CUDA graph, with zero overhead on 24 GiB cards and bit-exact logits. Measured on RTX 3090 under real VRAM caps via [`tools/vram_balloon.cu`](tools/vram_balloon.cu) at `ctx=131K`, `kv=seal2`:
+`seppia` runs `Qwen4-35B-A3B UD-IQ4_XS` with 128K context on 12 GiB and 16 GiB GPUs using an on-device per-expert GPU LRU slot cache ([`src/kernels/moe/cache.cu`](../src/kernels/moe/cache.cu)) inside the captured CUDA graph, with zero overhead on 24 GiB cards and bit-exact logits. Measured on RTX 3090 under real VRAM caps via [`tools/vram_balloon.cu`](../tools/vram_balloon.cu) at `ctx=131K`, `kv=seal2`:
 
 | VRAM Budget | Cached Slots | Hit Rate | Peak VRAM | Plain tok/s | Native MTP tok/s | `DFlash2` tok/s |
 |---|---:|---:|---:|---:|---:|---:|
@@ -270,7 +270,7 @@ Measured in-process via `seppia bench` (`v0.7.0` RTX 4090 refresh: Plain **`207.
 | RTX 3090 | `DSpark` | 223.3 | 206.4 | 245.9 | 261.9 | — | — |
 | RTX 3090 | `DFlash2` | **246.0** | **220.9** | **265.2** | **314.7** | — | — |
 
-`kv=seal2` runs at 98.2%–98.3% of `kv=k8v4` decode speed across all three GPUs while saving 3.3–3.6 GiB VRAM at 512K context; see [docs/sealkv.md](docs/sealkv.md).
+`kv=seal2` runs at 98.2%–98.3% of `kv=k8v4` decode speed across all three GPUs while saving 3.3–3.6 GiB VRAM at 512K context; see [docs/sealkv.md](sealkv.md).
 
 ---
 
@@ -383,9 +383,9 @@ cmake --workflow --preset cpu-tests                    # CPU unit tests, no GPU 
 
 Every `sm_86`, `sm_89`, and `sm_120`/`sm_120a` hot kernel is verified at zero register spills (`STACK:0 LOCAL:0`) via `cuobjdump`.
 
-CLI subcommands: `seppia serve`, `seppia bench`, `seppia ppl`, `seppia validate`, `seppia warmup`, `seppia suffix-build`, and `seppia doctor` (`--json`). See the complete [CLI & Environment Variable Reference](docs/CLI.md) (or run `seppia <cmd> --help-all`) for all flags, presets, and `SEPPIA_*` variables.
+CLI subcommands: `seppia serve`, `seppia bench`, `seppia ppl`, `seppia validate`, `seppia warmup`, `seppia suffix-build`, and `seppia doctor` (`--json`). See the complete [CLI & Environment Variable Reference](CLI.md) (or run `seppia <cmd> --help-all`) for all flags, presets, and `SEPPIA_*` variables.
 
-Docs: [CLI Reference](docs/CLI.md) · [Architecture Design](DESIGN.md) · [Module Map](docs/MODULES.md) · [Batched Decode Spec](docs/specs/batched_decode.md) · [SealKV Benchmarks](docs/sealkv.md) · [Roofline Ceilings](docs/ceilings.md) · [Perf Engineering](docs/PERF_ENGINEERING.md) · [Coding Style](docs/CODING_STYLE.md)
+Docs: [CLI Reference](CLI.md) · [Architecture Design](../DESIGN.md) · [Module Map](MODULES.md) · [Batched Decode Spec](specs/batched_decode.md) · [SealKV Benchmarks](sealkv.md) · [Roofline Ceilings](ceilings.md) · [Perf Engineering](PERF_ENGINEERING.md) · [Coding Style](CODING_STYLE.md)
 
 ---
 
@@ -461,12 +461,12 @@ Docs: [CLI Reference](docs/CLI.md) · [Architecture Design](DESIGN.md) · [Modul
 
 ## License
 
-`seppia` is licensed by **ScrapeGraphAI Inc. (Sfumato AI)** under the **[Business Source License 1.1](LICENSE)** (`BUSL-1.1`), converting automatically to **Apache-2.0** four years after each version's release date.
+`seppia` is licensed by **ScrapeGraphAI Inc. (Sfumato AI)** under the **[Business Source License 1.1](../LICENSE)** (`BUSL-1.1`), converting automatically to **Apache-2.0** four years after each version's release date.
 
 - **Free for personal, academic, non-production, and small-business use:** Individuals, accredited academic/non-profit researchers, non-production evaluation/benchmarking (for any organization), and solo operators or companies with **Total Finances < USD $1,000,000** (consolidated TTM/FY gross revenue, cumulative external funding, or annual operating budget) may use `seppia` in production free of charge — including embedded inside their own applications — with a **60-day grace period** if they grow past $1M.
 - **Commercial License required for:** Organizations with **Total Finances >= USD $1,000,000** using `seppia` in production, white-label/managed hosting on behalf of `>= $1M` entities, or standalone general-purpose hosted inference APIs competing with Sfumato AI.
-- **Third-party notices & weights:** Vendored library licenses are documented in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt). Pretrained model weights (`Qwen4-35B-A3B`, `Inkling-2-Mini`, `DFlash2`, community quants, etc.) are not covered by `seppia`'s license and remain subject to their respective upstream licenses.
-- **Contributing:** All external pull requests require signing the [Sfumato AI CLA](CLA.md) (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+- **Third-party notices & weights:** Vendored library licenses are documented in [THIRD_PARTY_NOTICES.txt](../THIRD_PARTY_NOTICES.txt). Pretrained model weights (`Qwen4-35B-A3B`, `Inkling-2-Mini`, `DFlash2`, community quants, etc.) are not covered by `seppia`'s license and remain subject to their respective upstream licenses.
+- **Contributing:** All external pull requests require signing the [Sfumato AI CLA](../CLA.md) (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 ### Commercial Licensing & Enterprise
 
