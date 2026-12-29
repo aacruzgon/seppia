@@ -20,7 +20,7 @@ from the raw benchmark records. Two terms are used throughout:
 These runs test the deployed build on prompts from 16K to 1M tokens, with and without drafting. In drafting, a small
 helper model, the drafter, guesses the next few tokens, and the full model checks them all in one pass.
 
-- **Build:** c5307b8 (SHA-256 prefix ec0bc574), the build the server runs now (the *deployed build*).
+- **Build:** c5307b8 (SHA-256 prefix ec0bc574), deployed since 2026-12-19 12:07 (the *deployed build*).
 - **Model file:** S5 (`UD-Q4_K_XL-trunk5`, see [Quantization](#quantization-a-5-bit-trunk)).
 - **Drafting:** off (no drafter) or on (DFlash2 with suffix drafting, as deployed; see
   [Drafting](#drafting-and-speculative-verify)).
@@ -30,8 +30,8 @@ helper model, the drafter, guesses the next few tokens, and the full model check
   and the model found the hidden word in all 132 requests that asked for it. In each round the server read the prompt,
   then wrote two answers of 1,024 tokens each; a round's decode speed is that of both answers together, timed at the
   client.
-- **Rounds:** 3, run on 2026-12-26 and 2026-12-27. Each server or suite run started only at a load of 2 or less, and
-  during no request did other programs use more than 0.55 of a core on average.
+- **Rounds:** 3, run on 2026-12-26 and 2026-12-27. Each server or suite run started only when the load average was 2 or
+  less, and during each request other programs used at most 0.55 of a core on average.
 - **Each cell:** the mean of the 3 rounds, ± the half-width of its 95% interval (Student's t over the rounds).
 - **Change:** decode speed with drafting against without it. The two sides are paired in each round; the change is the
   geometric mean over the 3 rounds, with its own 95% interval, which the site shows. "Unclear" means the change does not meet the gain rule:
@@ -73,8 +73,8 @@ first token is the wait before the answer starts, with drafting on.
 | 1M | 1,043,903 / 1,044,010 | 2,958 | 2,956 | 2,905 | 2,899 | 353.19 / 360.15 |
 
 The same benchmark also ran five of the 13 tasks of RULER, a long-context test, with 3 samples per task at 16K, 64K,
-128K, 256K, 512K and 1M. These ran in one round only, with drafting, at temperature 0 with thinking off, with answers of
-at most 256 tokens, on a server with a context of 1,048,576 tokens. Every task scored 100 at every size except one task
+128K, 256K, 512K and 1M. These ran in one round only, with drafting, at temperature 0 and with thinking off. Answers were
+at most 256 tokens, and the server's context was 1,048,576 tokens. Scores are out of 100. Every task scored 100 at every size except one task
 at 512K, which scored 93; at 512K the five tasks together scored 98.7. This is not a RULER score: published results use
 all 13 tasks and many more samples.
 
@@ -198,9 +198,9 @@ later turns' mean wait for the first token was 28.1 s on A, which has no KV park
 
 On the public suite llm-serving-bench v3.3 (80 Spec-Bench and HumanEval prompts, run inside the engine with the
 suite's own prompts and defaults), decode speed was 51.9 tok/s on A and 155.5 tok/s on C, 3.00× (2.96–3.03), 4 rounds.
-In that suite, 34 of the 132 requests that the deployed build ran each round (warm-ups included) ran some steps without their CUDA
-graph (see [GPU](#gpu-trunk-layers-kernels-and-graphs)), for lack of GPU memory: 16 of the 24 turns of its agent
-sessions, and all 6 requests of each of its 4K, 8K and 16K long windows. None of the 80 prompts behind the figure above,
+In that suite, 34 of the 132 requests that the deployed build sent each round (warm-ups included) had steps that ran
+without their CUDA graph (see [GPU](#gpu-trunk-layers-kernels-and-graphs)), for lack of GPU memory: 16 of the 24 turns
+of the suite's agent sessions, and all 6 requests of each of its long-prompt sets at 4K, 8K and 16K. None of the 80 prompts behind the figure above,
 and none of our own requests, did. The site shows every request set of this benchmark, with all four
 setups and the time to the first token.
 
@@ -236,8 +236,8 @@ The other model files tried are compared with S5 under [Quantization](#quantizat
 ## How it gets there: the techniques
 
 The deployed build is the result of many small changes. Each is listed with what it does, why it helps on this PC, and
-its measured effect where the data has one. "Deployed" means the change is in build c5307b8 and is on in the deployed
-settings. Only the techniques in the deployed build are listed. Experiments that fell short are published as
+its measured effect where the data has one. Only the techniques in the deployed build are listed; each is on in the
+deployed settings. Experiments that fell short are published as
 `exp/<name>` branches.
 
 Two things to keep in mind:
@@ -257,8 +257,6 @@ The trunk is the part of the model every token uses (attention, the router and t
 experts. A CUDA graph records a sequence of GPU kernels once and launches it again as a whole, which removes most of the
 cost of launching many small kernels.
 
-Deployed:
-
 - **Verify step as two CUDA graphs.** With drafting, the model checks several tokens in one wide step. That step is
   launched as a small head graph (the embedding and the first layer) and a tail graph for the rest, so the launch of
   the large graph hides behind the first layer instead of leaving the GPU idle. Outputs are bit-identical.
@@ -277,13 +275,11 @@ The last three were measured end to end only together, as part of build combo1.
 
 ### CPU expert path
 
-Deployed:
-
 - **Missed experts computed on the CPU.** When a token needs an expert that is not in VRAM (a *miss*), the CPU computes it from
   RAM with AVX2, and only the small activations cross PCIe, through a mailbox inside the CUDA graph. v0.7.0 copied
   every missing expert over PCIe for every token. The idea: computing a missed expert on the CPU was estimated to take
   about as long as copying it, so the CPU can take misses that the link would otherwise have to carry. Its largest
-  effect is indirect: it made drafting faster than plain decode (see [Drafting](#drafting-and-speculative-verify)).
+  effect is indirect: it made drafting faster than plain decode (decoding without drafting; see [Drafting](#drafting-and-speculative-verify)).
 - **The expert pool runs on cores 1–7** (`--cpu-experts 1-7`). A three-round DFlash2 check showed no difference between
   cores 1–5 and 1–7; the launcher uses 1–7.
 - **Fixes to the GPU-to-CPU handoff:** aligned stores for the mailbox, and a polling and timeout scheme that ended the
@@ -294,8 +290,6 @@ Deployed:
 ### PCIe copies and the VRAM expert cache
 
 Part of VRAM holds a cache of experts.
-
-Deployed:
 
 - **Copies over PCIe, with one miss always left to the CPU** (`--cpu-expert-fills 3`). Up to 3 missed experts per
   layer are copied into the VRAM cache, and at least one miss stays on the CPU, so the CPU and the PCIe link work at the
@@ -322,8 +316,6 @@ Deployed:
 The KV cache is the model's memory of the conversation: keys and values for every token so far. It grows with the
 context and competes with the expert cache for the 8 GB of VRAM.
 
-Deployed:
-
 - **KV parking in host RAM** (`--kv-host-budget 6gb --min-park-tokens 2048`). Between turns, a conversation's KV cache
   is parked in RAM and restored on the next turn, instead of reading the whole prompt again.
 - **The seal2 KV format** (`--quant kv=seal2`), a compressed format that keeps more context in VRAM. On build 6beed1e
@@ -335,10 +327,10 @@ Deployed:
   expert-cache slots; a prompt takes it back. The final version maps the memory twice, so lending costs no remapping
   and no prefill time.
 - **Lent slots mapped again after the KV cache grows**, so the extra slots come back.
-- **Prefill slots regrown after the KV cache shrinks.** Prefill slots are the expert-cache slots per layer while a
-  prompt is read. After a conversation grew and shrank the KV cache twice, 46 prefill slots remained with the fix,
+- **Prefill slots regrown after the KV cache shrinks.** Prefill slots are the expert-cache slots that each layer has
+  while a prompt is read. After a conversation grew and shrank the KV cache twice, 46 prefill slots remained with the fix,
   against 42 without it (2 runs per build, 6 requests each).
-- **Drafter codebooks in host RAM and an int4 drafter**, which free VRAM for expert-cache slots. Adopted together.
+- **Drafter codebooks in host RAM and an int4 drafter**, which free VRAM for expert-cache slots. Deployed together.
 - **Prompt-reading scratch freed after each prompt.** A scratch buffer was never freed, and the verify graph later
   failed to build 1 to 3 times per server start; after the fix, in one run, none failed.
 
@@ -358,16 +350,15 @@ The p value is from the exact McNemar test, which compares two files on the ques
 
 | File | What changes against S5 | Accuracy | Note |
 |---|---|---:|---|
-| S4 (`UD-Q4_K_XL-trunk4`) | 4-bit trunk (Q4_K) | 80.2% | No pooled difference (p = 0.1687). |
+| S4 (`UD-Q4_K_XL-trunk4`) | 4-bit trunk (Q4_K) | 80.2% | No difference over the six suites together (p = 0.1687). |
 | SB4 (`UD-Q4_K_XL-trunk-Q4_K-bf16`) | 4-bit trunk quantized from the BF16 weights | 80.6% | p = 0.0402; with three files compared with S5, not enough to rule out chance. |
-| SH (`UD-Q4_K_XL-trunk5-hyb24`) | experts of layers 24–39 from `UD-Q3_K_XL` | 80.8% | p = 0.0061, holds with three files compared. |
+| SH (`UD-Q4_K_XL-trunk5-hyb24`) | experts of layers 24–39 from `UD-Q3_K_XL` | 80.8% | p = 0.0061; this still holds after allowing for the three files compared. |
 
 ### Drafting and speculative verify
 
-With drafting (see above), the full model checks the drafter's guesses in one wider pass and keeps the accepted part.
+With drafting (see
+[Long context](#long-context-the-deployed-build-reads-and-answers-prompts-of-up-to-1-million-tokens)), the full model checks the drafter's guesses in one wider pass and keeps the accepted part.
 The text with drafting is not always identical to the text without it.
-
-Deployed:
 
 - **DFlash2 on the CPU expert path.** On v0.7.0, DFlash2 was slower than plain decode (setup B against P in the
   before-and-after benchmark, decode: 63.1 against 67.5 tok/s on code, 39.9 against 72.7 on prose, 41.3 against 68.3 on
@@ -376,9 +367,10 @@ Deployed:
   suffix slow start below.
 - **Draft policy: a short adaptive chain, step cost 0.3.** Each extra drafted token costs CPU work, so the drafter
   proposes a short chain instead of a tree, and stops when the next token is not worth its cost. The step cost (0.3)
-  is the cost of each extra checked draft token, as a fraction of a verify step that checks one token.
-- **Cost of a step without a draft: 0.7** (the default; the cost of a plain decode step, as a fraction of a verify step
-  that checks one token). It sets how readily a step skips drafting. A recheck found no difference between 0.7 and 0.8,
+  is the cost of each extra verified draft token as a fraction of a one-token verify round. It is the default with
+  `--cpu-experts` (0.095 otherwise), as the fork's [docs/CLI.md](docs/CLI.md) gives it under `SEPPIA_DRAFT_STEP_COST`.
+- **Cost of a step without a draft: 0.7** (the default): the cost of a round with no draft token (a plain decode step)
+  as a fraction of a one-token verify round, as [docs/CLI.md](docs/CLI.md) gives it under `SEPPIA_DRAFT_C0_RATIO`. It sets how readily a step skips drafting. A recheck found no difference between 0.7 and 0.8,
   so the default is kept as harmless, not as a proven gain.
 - **Suffix drafter beside DFlash2.** When the answer repeats text already in the conversation (code edits), a suffix
   index proposes long runs copied from it; DFlash2 drafts the rest. The index is rebuilt after a parked conversation
@@ -394,8 +386,6 @@ The long-context table above shows where the gain from drafting is no longer cle
 for code from 768K on.
 
 ### Prefill: reading the prompt
-
-Deployed:
 
 - **Prefill expert ring.** While a prompt is read, every expert not in VRAM streams through a ring buffer in VRAM on its
   own copy stream, running ahead across layers. The ring is sized to free VRAM, so it takes no room from decode.
@@ -418,8 +408,9 @@ This group is about the PC itself: what was set, what was measured, and what is 
   6 GB of RAM for KV parking (see the groups above).
 - **Measured:** the bandwidth of VRAM, PCIe and RAM, and the clocks of the GPU and the CPU under the model's load (see
   [The machine](#the-machine-one-desktop-pc)).
-- **A quiet machine for benchmarks.** The site judges every run from the load averages recorded with it, and leaves out
-  the runs during which other work kept the machine busy.
+- **A quiet machine for benchmarks.** The site judges each run from the load averages recorded with it, leaves out the
+  runs during which other work kept the machine busy, and says where a run's load cannot be judged. No speed figure in
+  this README rests on such a run.
 
 ## Running it
 
@@ -484,8 +475,9 @@ The server answers OpenAI clients at `/v1/chat/completions` and `/v1/responses`,
 
 ## Other engines: matched runs pending
 
-Matched runs of unmodified Strata and llama.cpp releases on this PC, in which each engine runs under the same listed
-conditions as Seppia, are pending. This README has no figures for them.
+Matched runs of unmodified Strata and llama.cpp releases on this PC, in which each engine runs under the same
+conditions as Seppia (listed on the Engines compared page of the
+[results site](https://aacruzgon.github.io/qwen4-rtx3070-bench/)), are pending. This README has no figures for them.
 
 ## License and credits
 
